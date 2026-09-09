@@ -18,9 +18,17 @@ import com.pomodoro.ui.TimerMode
 object NotificationHelper {
 
     private const val CHANNEL_ID = "pomodoro_timer"
+    private const val REMINDER_CHANNEL_ID = "todo_task_reminders"
     private const val NOTIFICATION_ID = 1001
+
+    // Reminder notification ids live in their own range so a task can never
+    // replace (or be replaced by) the timer notification.
+    private const val REMINDER_ID_BASE = 100_000
+
     const val ACTION_ADVANCE_FROM_NOTIFICATION = "com.pomodoro.ACTION_ADVANCE_FROM_NOTIFICATION"
     const val EXTRA_COMPLETED_MODE = "completed_mode"
+    const val ACTION_OPEN_TODO = "com.pomodoro.ACTION_OPEN_TODO"
+    const val EXTRA_TASK_ID = "task_id"
 
     fun createChannel(ctx: Context) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -44,7 +52,80 @@ object NotificationHelper {
             val manager = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
             manager.createNotificationChannel(channel)
         }
+        createReminderChannel(ctx)
     }
+
+    /**
+     * Channel for todo task reminders. Kept separate from the timer channel so the
+     * two can be silenced independently, and created on demand because a reminder
+     * can wake the process up without any screen having run first.
+     */
+    fun createReminderChannel(ctx: Context) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val soundUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+            val audioAttr = AudioAttributes.Builder()
+                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                .setUsage(AudioAttributes.USAGE_NOTIFICATION)
+                .build()
+
+            val channel = NotificationChannel(
+                REMINDER_CHANNEL_ID,
+                "Task Reminders",
+                NotificationManager.IMPORTANCE_HIGH
+            ).apply {
+                description = "Reminders for todo tasks scheduled at a specific time"
+                enableVibration(true)
+                vibrationPattern = longArrayOf(0, 300, 200, 300)
+                setSound(soundUri, audioAttr)
+            }
+
+            val manager = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            manager.createNotificationChannel(channel)
+        }
+    }
+
+    /** Announces that [title] is due right now. Tapping it opens the Todo tab. */
+    fun notifyTaskReminder(ctx: Context, taskId: Long, title: String, description: String) {
+        createReminderChannel(ctx)
+
+        val intent = Intent(ctx, MainActivity::class.java).apply {
+            action = ACTION_OPEN_TODO
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            putExtra(EXTRA_TASK_ID, taskId)
+        }
+        val pendingIntent = PendingIntent.getActivity(
+            ctx, taskId.hashCode(), intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val soundUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+        val body = description.ifBlank { "It's time for this task." }
+
+        val notification = NotificationCompat.Builder(ctx, REMINDER_CHANNEL_ID)
+            .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
+            .setContentTitle(title)
+            .setContentText(body)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+            .setSubText("Task reminder")
+            .setCategory(NotificationCompat.CATEGORY_REMINDER)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setAutoCancel(true)
+            .setSound(soundUri)
+            .setVibrate(longArrayOf(0, 300, 200, 300))
+            .setContentIntent(pendingIntent)
+            .build()
+
+        try {
+            NotificationManagerCompat.from(ctx).notify(reminderNotificationId(taskId), notification)
+        } catch (_: SecurityException) {
+            // Permission not granted — silent fallback
+        }
+
+        vibrate(ctx)
+    }
+
+    private fun reminderNotificationId(taskId: Long): Int =
+        REMINDER_ID_BASE + taskId.hashCode().mod(100_000)
 
     fun notifyTimerComplete(ctx: Context, completedMode: TimerMode) {
         val (title, body) = when (completedMode) {

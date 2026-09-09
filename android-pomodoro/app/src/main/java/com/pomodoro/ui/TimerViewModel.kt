@@ -12,6 +12,7 @@ import com.pomodoro.BackupSettings
 import com.pomodoro.DriveBackupHelper
 import com.pomodoro.MiniTaskGenerator
 import com.pomodoro.NotificationHelper
+import com.pomodoro.TaskReminderScheduler
 import com.google.gson.Gson
 import com.google.gson.reflect.TypeToken
 import com.pomodoro.TimerForegroundService
@@ -173,6 +174,16 @@ class TimerViewModel(application: Application) : AndroidViewModel(application) {
     private val _navigateHomeEvent = MutableLiveData<Long>()
     val navigateHomeEvent: LiveData<Long> = _navigateHomeEvent
 
+    // Raised when a task reminder notification is tapped, to open the Todo tab.
+    private val _navigateTodoEvent = MutableLiveData<Long>()
+    val navigateTodoEvent: LiveData<Long> = _navigateTodoEvent
+
+    fun openTodoFromReminder() {
+        // Repeating tasks may have been reset by an alarm that fired while we were away.
+        promoteScheduledTasks()
+        _navigateTodoEvent.value = System.currentTimeMillis()
+    }
+
     // Active routine tracking
     private var activeRoutine: Routine? = null
     private var currentCycle = 0
@@ -195,7 +206,11 @@ class TimerViewModel(application: Application) : AndroidViewModel(application) {
         promoteScheduledTasks()
         _savedNotes.observeForever { persistNotes(it) }
         _journalEntries.observeForever { persistJournal(it) }
-        _todoTasks.observeForever { persistTodos(it) }
+        _todoTasks.observeForever {
+            persistTodos(it)
+            // Keep the reminder alarms in step with every add / edit / delete / tick-off.
+            TaskReminderScheduler.syncAll(application, it)
+        }
         _routines.observeForever { persistRoutines(it) }
         // After the observers are attached, so a recovered entry gets persisted too.
         flushPendingFocusSession()

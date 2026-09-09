@@ -73,6 +73,22 @@ fun PomodoroNavHost(modifier: Modifier = Modifier) {
         }
     }
 
+    // Tapping a task reminder notification lands on the Todo tab.
+    val navigateTodoEvent by viewModel.navigateTodoEvent.observeAsState()
+    var lastHandledTodoEvent by rememberSaveable { mutableStateOf(0L) }
+    LaunchedEffect(navigateTodoEvent) {
+        val evt = navigateTodoEvent ?: return@LaunchedEffect
+        if (evt <= lastHandledTodoEvent) return@LaunchedEffect
+        lastHandledTodoEvent = evt
+        navController.navigate(Tab.Todo.route) {
+            popUpTo(navController.graph.findStartDestination().id) {
+                saveState = true
+            }
+            launchSingleTop = true
+            restoreState = true
+        }
+    }
+
     Scaffold(
         modifier = modifier.statusBarsPadding(),
         bottomBar = {

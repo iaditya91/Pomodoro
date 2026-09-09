@@ -56,8 +56,18 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.NotificationsActive
+import androidx.compose.runtime.DisposableEffect
 import android.app.DatePickerDialog
 import android.app.TimePickerDialog
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.provider.Settings
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.LifecycleOwner
+import com.pomodoro.TaskReminderScheduler
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
@@ -79,6 +89,22 @@ fun TodoScreen(
     var plannedExpanded by rememberSaveable { mutableStateOf(true) }
     var editingTask by remember { mutableStateOf<TodoTask?>(null) }
     var showTimebox by rememberSaveable { mutableStateOf(false) }
+
+    // Android 14+ hands out the exact-alarm permission only on request; without it
+    // reminders still fire, but the system may hold them back by several minutes.
+    var exactAlarmsAllowed by remember { mutableStateOf(true) }
+    val lifecycleOwner = ctx as? LifecycleOwner
+    DisposableEffect(lifecycleOwner) {
+        exactAlarmsAllowed = TaskReminderScheduler.canScheduleExact(ctx)
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                exactAlarmsAllowed = TaskReminderScheduler.canScheduleExact(ctx)
+            }
+        }
+        lifecycleOwner?.lifecycle?.addObserver(observer)
+        onDispose { lifecycleOwner?.lifecycle?.removeObserver(observer) }
+    }
+    val hasTimedTasks = tasks.any { it.scheduledTime != null }
 
     Column(
         modifier = Modifier
@@ -193,6 +219,22 @@ fun TodoScreen(
                     modifier = Modifier.size(24.dp)
                 )
             }
+        }
+
+        if (hasTimedTasks && !exactAlarmsAllowed) {
+            Spacer(modifier = Modifier.height(16.dp))
+            ExactAlarmBanner(
+                onGrant = {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                        runCatching {
+                            ctx.startActivity(
+                                Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM)
+                                    .setData(Uri.parse("package:${ctx.packageName}"))
+                            )
+                        }
+                    }
+                }
+            )
         }
 
         Spacer(modifier = Modifier.height(20.dp))
@@ -353,6 +395,54 @@ private fun SectionHeader(
             tint = MaterialTheme.colors.onBackground.copy(alpha = 0.5f),
             modifier = Modifier.size(24.dp)
         )
+    }
+}
+
+/**
+ * Shown when tasks have times on them but Android will not let us fire alarms at
+ * the exact minute, so the user can turn that on in one tap.
+ */
+@Composable
+private fun ExactAlarmBanner(onGrant: () -> Unit) {
+    Card(
+        backgroundColor = MaterialTheme.colors.primary.copy(alpha = 0.1f),
+        shape = RoundedCornerShape(14.dp),
+        elevation = 0.dp,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier
+                .clickable { onGrant() }
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                imageVector = Icons.Default.NotificationsActive,
+                contentDescription = null,
+                tint = MaterialTheme.colors.primary,
+                modifier = Modifier.size(20.dp)
+            )
+            Spacer(modifier = Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "Allow exact reminders",
+                    style = MaterialTheme.typography.body2,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colors.onSurface
+                )
+                Text(
+                    text = "Without this, timed tasks may be announced late.",
+                    style = MaterialTheme.typography.caption,
+                    color = MaterialTheme.colors.onSurface.copy(alpha = 0.6f)
+                )
+            }
+            Text(
+                text = "Allow",
+                style = MaterialTheme.typography.caption,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colors.primary
+            )
+        }
     }
 }
 

@@ -30,13 +30,23 @@ class MainActivity : ComponentActivity() {
         setContent {
             PomodoroApp()
         }
-        handleAdvanceIntent(intent)
+        handleIntent(intent)
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        handleAdvanceIntent(intent)
+        handleIntent(intent)
+    }
+
+    private fun handleIntent(intent: Intent?) {
+        when (intent?.action) {
+            NotificationHelper.ACTION_ADVANCE_FROM_NOTIFICATION -> handleAdvanceIntent(intent)
+            NotificationHelper.ACTION_OPEN_TODO -> {
+                timerViewModel.openTodoFromReminder()
+                intent.action = null
+            }
+        }
     }
 
     override fun onResume() {
