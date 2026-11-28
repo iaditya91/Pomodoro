@@ -75,6 +75,17 @@ data class JournalEntry(
 
 enum class TodoSection { TODAY, PLANNED, ARCHIVED }
 
+/**
+ * Urgency of a todo task. Declaration order is the sort order: P1 first.
+ * P4 doubles as "no priority" and is what every task starts with.
+ */
+enum class TaskPriority(val label: String, val title: String, val hint: String) {
+    P1("P1", "Critical", "Must be done now; blocks other work"),
+    P2("P2", "High", "Needs to be done today or very soon"),
+    P3("P3", "Medium", "Keeps things moving, no hard deadline"),
+    P4("P4", "Low", "Nice to have, when there's spare time")
+}
+
 data class TodoSubtask(
     val id: Long = System.nanoTime(),
     val text: String = "",
@@ -90,7 +101,8 @@ data class TodoTask(
     val subtasks: List<TodoSubtask> = emptyList(),
     val scheduledDate: Long? = null,
     val scheduledTime: Long? = null,
-    val isRepeatable: Boolean = false
+    val isRepeatable: Boolean = false,
+    val priority: TaskPriority = TaskPriority.P4
 )
 
 data class RoutineSubtask(
@@ -1031,7 +1043,14 @@ class TimerViewModel(application: Application) : AndroidViewModel(application) {
         if (updated != tasks) _todoTasks.value = updated
     }
 
-    fun updateTodoTask(id: Long, name: String, description: String, subtasks: List<TodoSubtask>, scheduledDate: Long?, scheduledTime: Long?, isRepeatable: Boolean) {
+    fun setTodoPriority(id: Long, priority: TaskPriority) {
+        val existing = _todoTasks.value ?: return
+        _todoTasks.postValue(existing.map {
+            if (it.id == id) it.copy(priority = priority) else it
+        })
+    }
+
+    fun updateTodoTask(id: Long, name: String, description: String, subtasks: List<TodoSubtask>, scheduledDate: Long?, scheduledTime: Long?, isRepeatable: Boolean, priority: TaskPriority) {
         val existing = _todoTasks.value ?: return
         val today = Calendar.getInstance()
         val todayYear = today.get(Calendar.YEAR)
@@ -1061,7 +1080,8 @@ class TimerViewModel(application: Application) : AndroidViewModel(application) {
                     scheduledDate = finalDate,
                     scheduledTime = scheduledTime,
                     section = newSection,
-                    isRepeatable = isRepeatable
+                    isRepeatable = isRepeatable,
+                    priority = priority
                 )
             } else it
         })

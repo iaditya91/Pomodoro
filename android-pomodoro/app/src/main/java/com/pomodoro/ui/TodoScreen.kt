@@ -5,6 +5,7 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -33,7 +34,9 @@ import androidx.compose.material.TextFieldDefaults
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Archive
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Flag
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.PlayArrow
@@ -49,6 +52,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -84,7 +88,8 @@ fun TodoScreen(
     val ctx = LocalContext.current
     var inputText by remember { mutableStateOf("") }
 
-    val todayTasks = tasks.filter { it.section == TodoSection.TODAY }
+    // Highest priority first; sortedBy is stable, so equal priorities keep their order.
+    val todayTasks = tasks.filter { it.section == TodoSection.TODAY }.sortedBy { it.priority.ordinal }
     val plannedTasks = tasks.filter { it.section == TodoSection.PLANNED }
     val archivedTasks = tasks.filter { it.section == TodoSection.ARCHIVED }
 
@@ -279,7 +284,8 @@ fun TodoScreen(
                                     onStartTask()
                                 },
                                 onDelete = { viewModel.removeTodoTask(task.id) },
-                                onEdit = { editingTask = task }
+                                onEdit = { editingTask = task },
+                                onSetPriority = { viewModel.setTodoPriority(task.id, it) }
                             )
                         }
                     }
@@ -374,8 +380,8 @@ fun TodoScreen(
             task = task,
             isToday = task.section == TodoSection.TODAY,
             onDismiss = { editingTask = null },
-            onSave = { name, desc, subtasks, date, time, isRepeatable ->
-                viewModel.updateTodoTask(task.id, name, desc, subtasks, date, time, isRepeatable)
+            onSave = { name, desc, subtasks, date, time, isRepeatable, priority ->
+                viewModel.updateTodoTask(task.id, name, desc, subtasks, date, time, isRepeatable, priority)
                 editingTask = null
             },
             onMovePlanned = if (task.section == TodoSection.TODAY) {
@@ -516,15 +522,100 @@ private fun EmptyTodoPlaceholder() {
     }
 }
 
+/** P1 red, P2 orange, P3 blue, P4 gray (gray follows the theme so it reads in dark mode). */
+@Composable
+private fun priorityColor(priority: TaskPriority): Color = when (priority) {
+    TaskPriority.P1 -> Color(0xFFE53935)
+    TaskPriority.P2 -> Color(0xFFFB8C00)
+    TaskPriority.P3 -> Color(0xFF1E88E5)
+    TaskPriority.P4 -> MaterialTheme.colors.onSurface.copy(alpha = 0.45f)
+}
+
+/** Small "P1"-style flag chip. */
+@Composable
+private fun PriorityChip(priority: TaskPriority, dimmed: Boolean = false, modifier: Modifier = Modifier) {
+    val color = priorityColor(priority).let { if (dimmed) it.copy(alpha = it.alpha * 0.5f) else it }
+    Row(
+        modifier = modifier
+            .background(color.copy(alpha = 0.14f), RoundedCornerShape(8.dp))
+            .padding(horizontal = 6.dp, vertical = 3.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(
+            imageVector = Icons.Default.Flag,
+            contentDescription = null,
+            tint = color,
+            modifier = Modifier.size(12.dp)
+        )
+        Spacer(modifier = Modifier.width(3.dp))
+        Text(
+            text = priority.label,
+            style = MaterialTheme.typography.caption,
+            fontWeight = FontWeight.Bold,
+            color = color
+        )
+    }
+}
+
+/** A dropdown listing P1–P4 with their names and what they mean. */
+@Composable
+private fun PriorityMenu(
+    expanded: Boolean,
+    current: TaskPriority,
+    onDismiss: () -> Unit,
+    onSelect: (TaskPriority) -> Unit
+) {
+    DropdownMenu(expanded = expanded, onDismissRequest = onDismiss) {
+        TaskPriority.values().forEach { p ->
+            DropdownMenuItem(onClick = {
+                onSelect(p)
+                onDismiss()
+            }) {
+                Icon(
+                    imageVector = Icons.Default.Flag,
+                    contentDescription = null,
+                    tint = priorityColor(p),
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(modifier = Modifier.width(10.dp))
+                Column(modifier = Modifier.weight(1f, fill = false)) {
+                    Text(
+                        text = "${p.label} · ${p.title}",
+                        style = MaterialTheme.typography.body2,
+                        fontWeight = if (p == current) FontWeight.Bold else FontWeight.Normal,
+                        color = MaterialTheme.colors.onSurface
+                    )
+                    Text(
+                        text = p.hint,
+                        style = MaterialTheme.typography.caption,
+                        color = MaterialTheme.colors.onSurface.copy(alpha = 0.5f)
+                    )
+                }
+                if (p == current) {
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Icon(
+                        imageVector = Icons.Default.Check,
+                        contentDescription = "Current priority",
+                        tint = MaterialTheme.colors.primary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
 @Composable
 private fun TodayTaskCard(
     task: TodoTask,
     onToggleDone: () -> Unit,
     onPlay: () -> Unit,
     onDelete: () -> Unit,
-    onEdit: () -> Unit
+    onEdit: () -> Unit,
+    onSetPriority: (TaskPriority) -> Unit
 ) {
     val timeFormat = SimpleDateFormat("h:mm a", Locale.getDefault())
+    var priorityMenuOpen by remember { mutableStateOf(false) }
 
     Card(
         backgroundColor = MaterialTheme.colors.surface,
@@ -539,6 +630,24 @@ private fun TodayTaskCard(
                     .padding(horizontal = 16.dp, vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                Box {
+                    PriorityChip(
+                        priority = task.priority,
+                        dimmed = task.isDone,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable { priorityMenuOpen = true }
+                    )
+                    PriorityMenu(
+                        expanded = priorityMenuOpen,
+                        current = task.priority,
+                        onDismiss = { priorityMenuOpen = false },
+                        onSelect = onSetPriority
+                    )
+                }
+
+                Spacer(modifier = Modifier.width(10.dp))
+
                 Text(
                     text = task.text,
                     style = MaterialTheme.typography.body1.copy(
@@ -866,7 +975,7 @@ private fun TaskDetailDialog(
     task: TodoTask,
     isToday: Boolean,
     onDismiss: () -> Unit,
-    onSave: (name: String, description: String, subtasks: List<TodoSubtask>, date: Long?, time: Long?, isRepeatable: Boolean) -> Unit,
+    onSave: (name: String, description: String, subtasks: List<TodoSubtask>, date: Long?, time: Long?, isRepeatable: Boolean, priority: TaskPriority) -> Unit,
     onMovePlanned: (() -> Unit)? = null,
     onMoveArchive: (() -> Unit)? = null
 ) {
@@ -878,6 +987,7 @@ private fun TaskDetailDialog(
     var selectedDate by remember { mutableStateOf(task.scheduledDate) }
     var selectedTime by remember { mutableStateOf(task.scheduledTime) }
     var isRepeatable by remember { mutableStateOf(task.isRepeatable) }
+    var priority by remember { mutableStateOf(task.priority) }
 
     val dateFormat = SimpleDateFormat("MMM d, yyyy", Locale.getDefault())
     val timeFormat = SimpleDateFormat("h:mm a", Locale.getDefault())
@@ -954,6 +1064,57 @@ private fun TaskDetailDialog(
                     keyboardOptions = KeyboardOptions(
                         capitalization = KeyboardCapitalization.Sentences
                     )
+                )
+
+                Spacer(modifier = Modifier.height(16.dp))
+
+                // Priority selector: one segment per level, tinted with its color.
+                Text(
+                    text = "Priority",
+                    style = MaterialTheme.typography.caption,
+                    fontWeight = FontWeight.Medium,
+                    color = MaterialTheme.colors.onSurface.copy(alpha = 0.6f)
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                Row(modifier = Modifier.fillMaxWidth()) {
+                    TaskPriority.values().forEachIndexed { index, p ->
+                        if (index > 0) Spacer(modifier = Modifier.width(6.dp))
+                        val selected = p == priority
+                        val color = priorityColor(p)
+                        Row(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(
+                                    if (selected) color.copy(alpha = 0.18f)
+                                    else MaterialTheme.colors.background
+                                )
+                                .clickable { priority = p }
+                                .padding(vertical = 10.dp),
+                            horizontalArrangement = Arrangement.Center,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Flag,
+                                contentDescription = null,
+                                tint = color,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                text = p.label,
+                                style = MaterialTheme.typography.body2,
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+                                color = if (selected) color else MaterialTheme.colors.onSurface.copy(alpha = 0.7f)
+                            )
+                        }
+                    }
+                }
+                Text(
+                    text = "${priority.title}: ${priority.hint}",
+                    style = MaterialTheme.typography.caption,
+                    color = MaterialTheme.colors.onSurface.copy(alpha = 0.5f),
+                    modifier = Modifier.padding(start = 4.dp, top = 4.dp)
                 )
 
                 Spacer(modifier = Modifier.height(12.dp))
@@ -1287,7 +1448,7 @@ private fun TaskDetailDialog(
                         color = MaterialTheme.colors.primary,
                         modifier = Modifier
                             .clickable {
-                                onSave(taskName, description, subtasks, selectedDate, selectedTime, isRepeatable)
+                                onSave(taskName, description, subtasks, selectedDate, selectedTime, isRepeatable, priority)
                                 onDismiss()
                             }
                             .background(
