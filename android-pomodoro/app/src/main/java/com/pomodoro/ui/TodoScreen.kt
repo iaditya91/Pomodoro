@@ -64,6 +64,9 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInParent
 import android.app.DatePickerDialog
 import android.app.TimePickerDialog
 import android.content.Intent
@@ -1551,10 +1554,24 @@ private fun TimeboxDialog(
 
                 Spacer(modifier = Modifier.height(12.dp))
 
+                // Open on the current hour rather than 12:00 AM. Rows differ in height
+                // (hours with tasks are taller), so the row's real offset is measured
+                // and the list jumps there once; after that the user scrolls freely.
+                val timeboxScroll = rememberScrollState()
+                var currentHourOffset by remember { mutableStateOf<Int?>(null) }
+                var didAutoScroll by remember { mutableStateOf(false) }
+                LaunchedEffect(currentHourOffset) {
+                    val offset = currentHourOffset ?: return@LaunchedEffect
+                    if (!didAutoScroll) {
+                        timeboxScroll.scrollTo(offset)
+                        didAutoScroll = true
+                    }
+                }
+
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .verticalScroll(rememberScrollState())
+                        .verticalScroll(timeboxScroll)
                 ) {
                     for (hour in 0..23) {
                         val slotMillis = todayStart + hour * 60L * 60L * 1000L
@@ -1563,6 +1580,11 @@ private fun TimeboxDialog(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .let { mod ->
+                                    if (isCurrentHour) mod.onGloballyPositioned { coords ->
+                                        currentHourOffset = coords.positionInParent().y.toInt()
+                                    } else mod
+                                }
                                 .padding(vertical = 4.dp),
                             verticalAlignment = Alignment.Top
                         ) {
