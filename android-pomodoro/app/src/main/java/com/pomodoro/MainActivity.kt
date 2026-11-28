@@ -52,6 +52,7 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         timerViewModel.syncFromDeadline()
+        timerViewModel.refreshTodosForToday()
     }
 
     private fun handleAdvanceIntent(intent: Intent?) {

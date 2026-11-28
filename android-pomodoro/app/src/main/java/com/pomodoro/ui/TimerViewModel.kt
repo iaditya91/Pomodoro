@@ -59,6 +59,9 @@ data class SavedReviewNote(
  * [startTime] is when the focus session began and [timestamp] is when it ended.
  * [note] holds any free-text the user adds manually. Entries can also be created
  * fully by hand from the Journal screen.
+ *
+ * [sourceTaskId] is set on entries created by ticking off a todo task, so that
+ * un-ticking the task the same day can take the entry back out again.
  */
 data class JournalEntry(
     val id: Long = System.nanoTime(),
@@ -66,10 +69,11 @@ data class JournalEntry(
     val improvements: List<ReviewItem> = emptyList(),
     val note: String = "",
     val startTime: Long = 0L,
-    val timestamp: Long = System.currentTimeMillis()
+    val timestamp: Long = System.currentTimeMillis(),
+    val sourceTaskId: Long? = null
 )
 
-enum class TodoSection { TODAY, PLANNED }
+enum class TodoSection { TODAY, PLANNED, ARCHIVED }
 
 data class TodoSubtask(
     val id: Long = System.nanoTime(),
@@ -141,6 +145,9 @@ data class TimerUiState(
 private const val KEY_PENDING_TASK = "pending_focus_task"
 private const val KEY_PENDING_START = "pending_focus_start"
 private const val KEY_PENDING_DEADLINE = "pending_focus_deadline"
+
+// The calendar day (year * 1000 + day-of-year) the todo list was last rolled over on.
+private const val KEY_TODO_DAY = "todo_last_day"
 
 class TimerViewModel(application: Application) : AndroidViewModel(application) {
     private val _uiState = MutableLiveData(TimerUiState())
@@ -214,7 +221,28 @@ class TimerViewModel(application: Application) : AndroidViewModel(application) {
         _routines.observeForever { persistRoutines(it) }
         // After the observers are attached, so a recovered entry gets persisted too.
         flushPendingFocusSession()
+        watchForMidnight()
     }
+
+    /** Rolls the todo list over at 12:00 AM while the app is open. */
+    private fun watchForMidnight() {
+        viewModelScope.launch {
+            while (true) {
+                val nextMidnight = Calendar.getInstance().apply {
+                    add(Calendar.DAY_OF_YEAR, 1)
+                    set(Calendar.HOUR_OF_DAY, 0)
+                    set(Calendar.MINUTE, 0)
+                    set(Calendar.SECOND, 0)
+                    set(Calendar.MILLISECOND, 0)
+                }.timeInMillis
+                delay((nextMidnight - System.currentTimeMillis()).coerceAtLeast(1_000L))
+                promoteScheduledTasks()
+            }
+        }
+    }
+
+    /** Called when the app comes back to the foreground, in case the day changed meanwhile. */
+    fun refreshTodosForToday() = promoteScheduledTasks()
 
     private fun loadPersistedData() {
         prefs.getString("saved_notes", null)?.let { json ->
@@ -891,11 +919,50 @@ class TimerViewModel(application: Application) : AndroidViewModel(application) {
         })
     }
 
-    fun toggleTodoDone(id: Long) {
+    fun archiveTodo(id: Long) {
         val existing = _todoTasks.value ?: return
         _todoTasks.postValue(existing.map {
-            if (it.id == id) it.copy(isDone = !it.isDone) else it
+            if (it.id == id) it.copy(section = TodoSection.ARCHIVED) else it
         })
+    }
+
+    fun toggleTodoDone(id: Long) {
+        val existing = _todoTasks.value ?: return
+        val task = existing.find { it.id == id } ?: return
+        val nowDone = !task.isDone
+        _todoTasks.postValue(existing.map {
+            if (it.id == id) it.copy(isDone = nowDone) else it
+        })
+        syncTaskCompletionToJournal(task, nowDone)
+    }
+
+    /**
+     * Ticking a task off writes it into today's Journal; un-ticking it removes
+     * today's entry again. Entries from earlier days are left alone, and nothing
+     * here runs when a task is deleted, so the Journal keeps what was done.
+     */
+    private fun syncTaskCompletionToJournal(task: TodoTask, done: Boolean) {
+        val journal = _journalEntries.value ?: emptyList()
+        val now = Calendar.getInstance()
+        fun isTodayEntryForTask(entry: JournalEntry): Boolean {
+            if (entry.sourceTaskId != task.id) return false
+            val c = Calendar.getInstance().apply { timeInMillis = entry.timestamp }
+            return c.get(Calendar.YEAR) == now.get(Calendar.YEAR) &&
+                c.get(Calendar.DAY_OF_YEAR) == now.get(Calendar.DAY_OF_YEAR)
+        }
+        if (done) {
+            if (journal.any { isTodayEntryForTask(it) }) return
+            val entry = JournalEntry(
+                taskName = task.text,
+                note = task.description,
+                timestamp = now.timeInMillis,
+                sourceTaskId = task.id
+            )
+            _journalEntries.value = listOf(entry) + journal
+        } else {
+            val remaining = journal.filterNot { isTodayEntryForTask(it) }
+            if (remaining.size != journal.size) _journalEntries.value = remaining
+        }
     }
 
     private fun promoteScheduledTasks() {
@@ -910,8 +977,30 @@ class TimerViewModel(application: Application) : AndroidViewModel(application) {
         val todayYear = todayCal.get(Calendar.YEAR)
         val todayDay = todayCal.get(Calendar.DAY_OF_YEAR)
 
+        // A time on a Today task only means "at this time today", so it is wiped
+        // once midnight passes. The first run just records the day: with nothing
+        // to compare against there is no telling which times are stale.
+        val dayKey = todayYear * 1000 + todayDay
+        val lastDayKey = prefs.getInt(KEY_TODO_DAY, 0)
+        val dayChanged = lastDayKey != 0 && lastDayKey != dayKey
+        if (lastDayKey != dayKey) prefs.edit().putInt(KEY_TODO_DAY, dayKey).apply()
+
+        fun isToday(millis: Long): Boolean {
+            val c = Calendar.getInstance().apply { timeInMillis = millis }
+            return c.get(Calendar.YEAR) == todayYear && c.get(Calendar.DAY_OF_YEAR) == todayDay
+        }
+
         val updated = tasks.map { task ->
-            if (task.isRepeatable) {
+            if (task.section == TodoSection.ARCHIVED) {
+                task
+            } else if (
+                dayChanged && !task.isRepeatable && task.section == TodoSection.TODAY &&
+                (task.scheduledTime != null || task.scheduledDate != null) &&
+                task.scheduledDate?.let { isToday(it) } != true
+            ) {
+                // Left over from a previous day: keep the task, drop its time slot.
+                task.copy(scheduledDate = null, scheduledTime = null)
+            } else if (task.isRepeatable) {
                 val isAlreadyToday = task.scheduledDate?.let { d ->
                     val c = Calendar.getInstance().apply { timeInMillis = d }
                     c.get(Calendar.YEAR) == todayYear && c.get(Calendar.DAY_OF_YEAR) == todayDay

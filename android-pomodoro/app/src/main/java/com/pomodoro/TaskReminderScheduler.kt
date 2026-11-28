@@ -82,6 +82,7 @@ object TaskReminderScheduler {
      * one-off tasks whose moment has passed get nothing.
      */
     fun reminderTimeFor(task: TodoTask, now: Long): Long? {
+        if (task.section == TodoSection.ARCHIVED) return null
         val time = task.scheduledTime ?: return null
 
         val timeOfDay = Calendar.getInstance().apply { timeInMillis = time }

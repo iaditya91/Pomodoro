@@ -32,6 +32,7 @@ import androidx.compose.material.Text
 import androidx.compose.material.TextFieldDefaults
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Archive
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
@@ -47,6 +48,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -84,9 +86,12 @@ fun TodoScreen(
 
     val todayTasks = tasks.filter { it.section == TodoSection.TODAY }
     val plannedTasks = tasks.filter { it.section == TodoSection.PLANNED }
+    val archivedTasks = tasks.filter { it.section == TodoSection.ARCHIVED }
 
     var todayExpanded by rememberSaveable { mutableStateOf(true) }
-    var plannedExpanded by rememberSaveable { mutableStateOf(true) }
+    var plannedExpanded by rememberSaveable { mutableStateOf(false) }
+    // Deliberately not saveable: the archive starts collapsed every time the tab opens.
+    var archiveExpanded by remember { mutableStateOf(false) }
     var editingTask by remember { mutableStateOf<TodoTask?>(null) }
     var showTimebox by rememberSaveable { mutableStateOf(false) }
 
@@ -313,9 +318,46 @@ fun TodoScreen(
                                     viewModel.startFocusWithTask(ctx, task.text, task.subtasks)
                                     onStartTask()
                                 },
+                                onArchive = { viewModel.archiveTodo(task.id) },
                                 onDelete = { viewModel.removeTodoTask(task.id) },
                                 onMove = { viewModel.moveTodoToToday(task.id) },
                                 onEdit = { editingTask = task }
+                            )
+                        }
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(20.dp))
+
+            // Archive section
+            SectionHeader(
+                title = "Archive",
+                count = archivedTasks.size,
+                expanded = archiveExpanded,
+                onToggle = { archiveExpanded = !archiveExpanded }
+            )
+
+            AnimatedVisibility(
+                visible = archiveExpanded,
+                enter = expandVertically(),
+                exit = shrinkVertically()
+            ) {
+                Column {
+                    if (archivedTasks.isEmpty()) {
+                        Text(
+                            text = "No archived tasks",
+                            style = MaterialTheme.typography.body2,
+                            color = MaterialTheme.colors.onBackground.copy(alpha = 0.4f),
+                            modifier = Modifier.padding(start = 8.dp, top = 8.dp, bottom = 8.dp)
+                        )
+                    } else {
+                        archivedTasks.forEach { task ->
+                            Spacer(modifier = Modifier.height(8.dp))
+                            ArchivedTaskCard(
+                                task = task,
+                                onMove = { viewModel.moveTodoToToday(task.id) },
+                                onDelete = { viewModel.removeTodoTask(task.id) }
                             )
                         }
                     }
@@ -338,7 +380,8 @@ fun TodoScreen(
             },
             onMovePlanned = if (task.section == TodoSection.TODAY) {
                 { viewModel.moveTodoToPlanned(task.id) }
-            } else null
+            } else null,
+            onMoveArchive = { viewModel.archiveTodo(task.id) }
         )
     }
 
@@ -611,6 +654,7 @@ private fun TodayTaskCard(
 private fun PlannedTaskCard(
     task: TodoTask,
     onPlay: () -> Unit,
+    onArchive: () -> Unit,
     onDelete: () -> Unit,
     onMove: () -> Unit,
     onEdit: () -> Unit
@@ -657,6 +701,20 @@ private fun PlannedTaskCard(
                     Icon(
                         imageVector = Icons.Default.Edit,
                         contentDescription = "Edit task details",
+                        tint = MaterialTheme.colors.onSurface.copy(alpha = 0.5f),
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+
+                Spacer(modifier = Modifier.width(4.dp))
+
+                IconButton(
+                    onClick = onArchive,
+                    modifier = Modifier.size(36.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Archive,
+                        contentDescription = "Archive task",
                         tint = MaterialTheme.colors.onSurface.copy(alpha = 0.5f),
                         modifier = Modifier.size(20.dp)
                     )
@@ -751,12 +809,66 @@ private fun PlannedTaskCard(
 }
 
 @Composable
+private fun ArchivedTaskCard(
+    task: TodoTask,
+    onMove: () -> Unit,
+    onDelete: () -> Unit
+) {
+    Card(
+        backgroundColor = MaterialTheme.colors.surface,
+        shape = RoundedCornerShape(16.dp),
+        elevation = 1.dp,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column {
+            Row(
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = task.text,
+                    style = MaterialTheme.typography.body1.copy(
+                        textDecoration = if (task.isDone) TextDecoration.LineThrough else TextDecoration.None
+                    ),
+                    color = MaterialTheme.colors.onSurface.copy(alpha = 0.5f),
+                    modifier = Modifier.weight(1f)
+                )
+
+                IconButton(
+                    onClick = onDelete,
+                    modifier = Modifier.size(36.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Close,
+                        contentDescription = "Delete task",
+                        tint = MaterialTheme.colors.onSurface.copy(alpha = 0.35f),
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+            }
+
+            // Move to Today option
+            Text(
+                text = "Move to Today",
+                style = MaterialTheme.typography.caption,
+                color = MaterialTheme.colors.primary,
+                fontWeight = FontWeight.Medium,
+                modifier = Modifier
+                    .clickable { onMove() }
+                    .padding(start = 16.dp, end = 16.dp, bottom = 10.dp)
+            )
+        }
+    }
+}
+
+@Composable
 private fun TaskDetailDialog(
     task: TodoTask,
     isToday: Boolean,
     onDismiss: () -> Unit,
     onSave: (name: String, description: String, subtasks: List<TodoSubtask>, date: Long?, time: Long?, isRepeatable: Boolean) -> Unit,
-    onMovePlanned: (() -> Unit)? = null
+    onMovePlanned: (() -> Unit)? = null,
+    onMoveArchive: (() -> Unit)? = null
 ) {
     val ctx = LocalContext.current
     var taskName by remember { mutableStateOf(task.text) }
@@ -1106,8 +1218,21 @@ private fun TaskDetailDialog(
                         color = if (selectedTime != null)
                             MaterialTheme.colors.onSurface
                         else
-                            MaterialTheme.colors.onSurface.copy(alpha = 0.4f)
+                            MaterialTheme.colors.onSurface.copy(alpha = 0.4f),
+                        modifier = Modifier.weight(1f)
                     )
+                    if (selectedTime != null) {
+                        Text(
+                            text = "Reset time",
+                            style = MaterialTheme.typography.body2,
+                            color = MaterialTheme.colors.primary,
+                            fontWeight = FontWeight.Medium,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable { selectedTime = null }
+                                .padding(horizontal = 8.dp, vertical = 4.dp)
+                        )
+                    }
                 }
 
                 if (onMovePlanned != null) {
@@ -1120,6 +1245,22 @@ private fun TaskDetailDialog(
                         modifier = Modifier
                             .clickable {
                                 onMovePlanned()
+                                onDismiss()
+                            }
+                            .padding(vertical = 6.dp)
+                    )
+                }
+
+                if (onMoveArchive != null) {
+                    if (onMovePlanned == null) Spacer(modifier = Modifier.height(12.dp))
+                    Text(
+                        text = "Move to Archive",
+                        style = MaterialTheme.typography.body2,
+                        color = MaterialTheme.colors.primary,
+                        fontWeight = FontWeight.Medium,
+                        modifier = Modifier
+                            .clickable {
+                                onMoveArchive()
                                 onDismiss()
                             }
                             .padding(vertical = 6.dp)
@@ -1188,6 +1329,7 @@ private fun TimeboxDialog(
     val slotTasks: List<List<TodoTask>> = remember(tasks, todayStart) {
         val buckets = Array(24) { mutableListOf<TodoTask>() }
         tasks.forEach { task ->
+            if (task.section == TodoSection.ARCHIVED) return@forEach
             val time = task.scheduledTime ?: return@forEach
             val taskCal = Calendar.getInstance().apply { timeInMillis = time }
             // Match slot if scheduledDate is today, or (no date set and section==TODAY).
