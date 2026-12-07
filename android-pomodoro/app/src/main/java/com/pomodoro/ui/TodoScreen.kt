@@ -38,6 +38,8 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Flag
 import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowLeft
+import androidx.compose.material.icons.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
@@ -1486,24 +1488,53 @@ private fun TimeboxDialog(
             set(Calendar.MILLISECOND, 0)
         }.timeInMillis
     }
-    val now = System.currentTimeMillis()
-    val currentHourIndex = ((now - todayStart) / (60L * 60L * 1000L)).toInt().coerceIn(0, 23)
+    // The day being timeboxed: today by default, or any later day the user picks.
+    var selectedDayStart by rememberSaveable { mutableStateOf(todayStart) }
+    val isSelectedToday = selectedDayStart == todayStart
+    val context = LocalContext.current
 
-    // Bucket tasks into 24 hourly slots for today.
-    val slotTasks: List<List<TodoTask>> = remember(tasks, todayStart) {
+    fun shiftDay(days: Int) {
+        val shifted = Calendar.getInstance().apply {
+            timeInMillis = selectedDayStart
+            add(Calendar.DAY_OF_YEAR, days)
+        }.timeInMillis
+        selectedDayStart = maxOf(shifted, todayStart)
+    }
+    fun slotMillisFor(hour: Int): Long = Calendar.getInstance().apply {
+        timeInMillis = selectedDayStart
+        set(Calendar.HOUR_OF_DAY, hour)
+    }.timeInMillis
+
+    val tomorrowStart = remember(todayStart) {
+        Calendar.getInstance().apply {
+            timeInMillis = todayStart
+            add(Calendar.DAY_OF_YEAR, 1)
+        }.timeInMillis
+    }
+    val dayLabel = when (selectedDayStart) {
+        todayStart -> "Today · " + dateFormat.format(Date(selectedDayStart))
+        tomorrowStart -> "Tomorrow · " + dateFormat.format(Date(selectedDayStart))
+        else -> dateFormat.format(Date(selectedDayStart))
+    }
+
+    val currentHourIndex = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
+
+    // Bucket tasks into 24 hourly slots for the selected day.
+    val slotTasks: List<List<TodoTask>> = remember(tasks, selectedDayStart) {
         val buckets = Array(24) { mutableListOf<TodoTask>() }
         tasks.forEach { task ->
             if (task.section == TodoSection.ARCHIVED) return@forEach
             val time = task.scheduledTime ?: return@forEach
             val taskCal = Calendar.getInstance().apply { timeInMillis = time }
-            // Match slot if scheduledDate is today, or (no date set and section==TODAY).
-            val dateMatchesToday = task.scheduledDate?.let {
+            // Match slot if scheduledDate is the selected day, or (no date set,
+            // section==TODAY and the selected day is today).
+            val dateMatches = task.scheduledDate?.let {
                 val d = Calendar.getInstance().apply { timeInMillis = it }
-                val t = Calendar.getInstance().apply { timeInMillis = todayStart }
+                val t = Calendar.getInstance().apply { timeInMillis = selectedDayStart }
                 d.get(Calendar.YEAR) == t.get(Calendar.YEAR) &&
                     d.get(Calendar.DAY_OF_YEAR) == t.get(Calendar.DAY_OF_YEAR)
-            } ?: (task.section == TodoSection.TODAY)
-            if (!dateMatchesToday) return@forEach
+            } ?: (isSelectedToday && task.section == TodoSection.TODAY)
+            if (!dateMatches) return@forEach
             val hour = taskCal.get(Calendar.HOUR_OF_DAY)
             buckets[hour].add(task)
         }
@@ -1526,19 +1557,13 @@ private fun TimeboxDialog(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Timebox",
-                            style = MaterialTheme.typography.h6,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colors.onSurface
-                        )
-                        Text(
-                            text = dateFormat.format(Date(todayStart)),
-                            style = MaterialTheme.typography.caption,
-                            color = MaterialTheme.colors.onSurface.copy(alpha = 0.55f)
-                        )
-                    }
+                    Text(
+                        text = "Timebox",
+                        style = MaterialTheme.typography.h6,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colors.onSurface,
+                        modifier = Modifier.weight(1f)
+                    )
                     IconButton(
                         onClick = onDismiss,
                         modifier = Modifier.size(36.dp)
@@ -1548,6 +1573,79 @@ private fun TimeboxDialog(
                             contentDescription = "Close timebox",
                             tint = MaterialTheme.colors.onSurface.copy(alpha = 0.55f),
                             modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(8.dp))
+
+                // Day switcher: arrows step a day at a time, the label opens a calendar.
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(
+                            MaterialTheme.colors.background,
+                            RoundedCornerShape(12.dp)
+                        ),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    IconButton(
+                        onClick = { shiftDay(-1) },
+                        enabled = !isSelectedToday,
+                        modifier = Modifier.size(40.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.KeyboardArrowLeft,
+                            contentDescription = "Previous day",
+                            tint = MaterialTheme.colors.onSurface.copy(
+                                alpha = if (isSelectedToday) 0.2f else 0.7f
+                            )
+                        )
+                    }
+                    Row(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable {
+                                val cal = Calendar.getInstance().apply { timeInMillis = selectedDayStart }
+                                DatePickerDialog(
+                                    context,
+                                    { _, year, month, day ->
+                                        selectedDayStart = Calendar.getInstance().apply {
+                                            timeInMillis = todayStart
+                                            set(year, month, day)
+                                        }.timeInMillis.coerceAtLeast(todayStart)
+                                    },
+                                    cal.get(Calendar.YEAR),
+                                    cal.get(Calendar.MONTH),
+                                    cal.get(Calendar.DAY_OF_MONTH)
+                                ).apply { datePicker.minDate = todayStart }.show()
+                            }
+                            .padding(vertical = 10.dp),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = dayLabel,
+                            style = MaterialTheme.typography.body2,
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colors.primary
+                        )
+                        Icon(
+                            imageVector = Icons.Default.KeyboardArrowDown,
+                            contentDescription = "Pick a date",
+                            tint = MaterialTheme.colors.primary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                    IconButton(
+                        onClick = { shiftDay(1) },
+                        modifier = Modifier.size(40.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.KeyboardArrowRight,
+                            contentDescription = "Next day",
+                            tint = MaterialTheme.colors.onSurface.copy(alpha = 0.7f)
                         )
                     }
                 }
@@ -1574,9 +1672,9 @@ private fun TimeboxDialog(
                         .verticalScroll(timeboxScroll)
                 ) {
                     for (hour in 0..23) {
-                        val slotMillis = todayStart + hour * 60L * 60L * 1000L
+                        val slotMillis = slotMillisFor(hour)
                         val items = slotTasks[hour]
-                        val isCurrentHour = hour == currentHourIndex
+                        val isCurrentHour = isSelectedToday && hour == currentHourIndex
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -1715,13 +1813,17 @@ private fun TimeboxDialog(
     }
 
     addingForHour?.let { hour ->
-        val slotMillis = todayStart + hour * 60L * 60L * 1000L
+        val slotMillis = slotMillisFor(hour)
+        // Repeating tasks always snap back to today, so they can't be placed on another day.
         val untimedTasks = tasks.filter {
             it.scheduledTime == null && !it.isDone &&
-                (it.section == TodoSection.TODAY || it.section == TodoSection.PLANNED)
+                (it.section == TodoSection.TODAY || it.section == TodoSection.PLANNED) &&
+                (isSelectedToday || !it.isRepeatable)
         }
+        val timeLabel = hourLabelFormat.format(Date(slotMillis))
         AddSlotTaskDialog(
-            slotLabel = hourLabelFormat.format(Date(slotMillis)),
+            slotLabel = if (isSelectedToday) timeLabel
+                else "$timeLabel, ${dateFormat.format(Date(slotMillis))}",
             untimedTasks = untimedTasks,
             onDismiss = { addingForHour = null },
             onConfirm = { text ->
