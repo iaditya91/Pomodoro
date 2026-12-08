@@ -129,7 +129,9 @@ data class TodoTask(
     val scheduledDate: Long? = null,
     val scheduledTime: Long? = null,
     val isRepeatable: Boolean = false,
-    val priority: TaskPriority = TaskPriority.P4
+    val priority: TaskPriority = TaskPriority.P4,
+    /** Focus length for this task in minutes; null means use the default from Settings. */
+    val focusMinutes: Int? = null
 )
 
 data class RoutineSubtask(
@@ -862,8 +864,11 @@ class TimerViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun startFocusWithTask(ctx: Context, taskName: String, todoSubtasks: List<TodoSubtask> = emptyList()) {
+    fun startFocusWithTask(ctx: Context, taskName: String, todoSubtasks: List<TodoSubtask> = emptyList(), customFocusMinutes: Int? = null) {
         reloadDurations(ctx)
+        // A task's own focus time wins over the Settings default for this session only;
+        // the next reloadDurations() puts the default back.
+        if (customFocusMinutes != null && customFocusMinutes > 0) focusMinutes = customFocusMinutes
         val cur = _uiState.value ?: TimerUiState()
         if (cur.mode == TimerMode.REVIEW) saveCurrentReview()
         cancelTickJob()
@@ -1092,7 +1097,7 @@ class TimerViewModel(application: Application) : AndroidViewModel(application) {
         })
     }
 
-    fun updateTodoTask(id: Long, name: String, description: String, subtasks: List<TodoSubtask>, scheduledDate: Long?, scheduledTime: Long?, isRepeatable: Boolean, priority: TaskPriority, addPlanning: Boolean = false) {
+    fun updateTodoTask(id: Long, name: String, description: String, subtasks: List<TodoSubtask>, scheduledDate: Long?, scheduledTime: Long?, isRepeatable: Boolean, priority: TaskPriority, addPlanning: Boolean = false, focusMinutes: Int? = null) {
         val existing = _todoTasks.value ?: return
         val today = Calendar.getInstance()
         val todayYear = today.get(Calendar.YEAR)
@@ -1123,7 +1128,8 @@ class TimerViewModel(application: Application) : AndroidViewModel(application) {
                     scheduledTime = scheduledTime,
                     section = newSection,
                     isRepeatable = isRepeatable,
-                    priority = priority
+                    priority = priority,
+                    focusMinutes = focusMinutes?.takeIf { m -> m > 0 }
                 )
                 if (addPlanning) {
                     // Duplicate of the task, listed just before it since planning comes first.

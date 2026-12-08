@@ -62,6 +62,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -288,7 +289,7 @@ fun TodoScreen(
                                 task = task,
                                 onToggleDone = { viewModel.toggleTodoDone(task.id) },
                                 onPlay = {
-                                    viewModel.startFocusWithTask(ctx, task.text, task.subtasks)
+                                    viewModel.startFocusWithTask(ctx, task.text, task.subtasks, task.focusMinutes)
                                     onStartTask()
                                 },
                                 onDelete = { viewModel.removeTodoTask(task.id) },
@@ -329,7 +330,7 @@ fun TodoScreen(
                             PlannedTaskCard(
                                 task = task,
                                 onPlay = {
-                                    viewModel.startFocusWithTask(ctx, task.text, task.subtasks)
+                                    viewModel.startFocusWithTask(ctx, task.text, task.subtasks, task.focusMinutes)
                                     onStartTask()
                                 },
                                 onArchive = { viewModel.archiveTodo(task.id) },
@@ -388,8 +389,8 @@ fun TodoScreen(
             task = task,
             isToday = task.section == TodoSection.TODAY,
             onDismiss = { editingTask = null },
-            onSave = { name, desc, subtasks, date, time, isRepeatable, priority, addPlanning ->
-                viewModel.updateTodoTask(task.id, name, desc, subtasks, date, time, isRepeatable, priority, addPlanning)
+            onSave = { name, desc, subtasks, date, time, isRepeatable, priority, addPlanning, focusMinutes ->
+                viewModel.updateTodoTask(task.id, name, desc, subtasks, date, time, isRepeatable, priority, addPlanning, focusMinutes)
                 editingTask = null
             },
             onMovePlanned = if (task.section == TodoSection.TODAY) {
@@ -983,7 +984,7 @@ private fun TaskDetailDialog(
     task: TodoTask,
     isToday: Boolean,
     onDismiss: () -> Unit,
-    onSave: (name: String, description: String, subtasks: List<TodoSubtask>, date: Long?, time: Long?, isRepeatable: Boolean, priority: TaskPriority, addPlanning: Boolean) -> Unit,
+    onSave: (name: String, description: String, subtasks: List<TodoSubtask>, date: Long?, time: Long?, isRepeatable: Boolean, priority: TaskPriority, addPlanning: Boolean, focusMinutes: Int?) -> Unit,
     onMovePlanned: (() -> Unit)? = null,
     onMoveArchive: (() -> Unit)? = null
 ) {
@@ -997,6 +998,9 @@ private fun TaskDetailDialog(
     var isRepeatable by remember { mutableStateOf(task.isRepeatable) }
     var priority by remember { mutableStateOf(task.priority) }
     var addPlanning by remember { mutableStateOf(false) }
+    // Blank means "use the default focus time from Settings".
+    var focusMinutesText by remember { mutableStateOf(task.focusMinutes?.toString() ?: "") }
+    val defaultFocusMinutes = remember { SettingsPrefs.loadPrefs(ctx).first }
 
     val dateFormat = SimpleDateFormat("MMM d, yyyy", Locale.getDefault())
     val timeFormat = SimpleDateFormat("h:mm a", Locale.getDefault())
@@ -1158,6 +1162,40 @@ private fun TaskDetailDialog(
                     style = MaterialTheme.typography.caption,
                     color = MaterialTheme.colors.onSurface.copy(alpha = 0.5f),
                     modifier = Modifier.padding(start = 4.dp, top = 4.dp)
+                )
+
+                Spacer(modifier = Modifier.height(12.dp))
+
+                // Focus time: overrides the Settings default for this task only.
+                Text(
+                    text = "Focus time (minutes)",
+                    style = MaterialTheme.typography.caption,
+                    fontWeight = FontWeight.Medium,
+                    color = MaterialTheme.colors.onSurface.copy(alpha = 0.6f)
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                OutlinedTextField(
+                    value = focusMinutesText,
+                    onValueChange = { input ->
+                        focusMinutesText = input.filter { it.isDigit() }.trimStart('0').take(3)
+                    },
+                    placeholder = {
+                        Text(
+                            "Default ($defaultFocusMinutes min)",
+                            color = MaterialTheme.colors.onSurface.copy(alpha = 0.4f)
+                        )
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp),
+                    colors = TextFieldDefaults.outlinedTextFieldColors(
+                        backgroundColor = MaterialTheme.colors.background,
+                        focusedBorderColor = MaterialTheme.colors.primary,
+                        unfocusedBorderColor = MaterialTheme.colors.onSurface.copy(alpha = 0.15f),
+                        cursorColor = MaterialTheme.colors.primary,
+                        textColor = MaterialTheme.colors.onSurface
+                    ),
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number)
                 )
 
                 Spacer(modifier = Modifier.height(12.dp))
@@ -1491,7 +1529,7 @@ private fun TaskDetailDialog(
                         color = MaterialTheme.colors.primary,
                         modifier = Modifier
                             .clickable {
-                                onSave(taskName, description, subtasks, selectedDate, selectedTime, isRepeatable, priority, addPlanning)
+                                onSave(taskName, description, subtasks, selectedDate, selectedTime, isRepeatable, priority, addPlanning, focusMinutesText.toIntOrNull())
                                 onDismiss()
                             }
                             .background(
