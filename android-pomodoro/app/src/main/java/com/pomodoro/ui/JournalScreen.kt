@@ -356,10 +356,9 @@ private fun JournalEntryCard(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Column(modifier = Modifier.weight(1f)) {
-                    Text(
+                    LinkifiedText(
                         text = entry.taskName.ifBlank { "Untitled" },
-                        style = MaterialTheme.typography.subtitle1,
-                        fontWeight = FontWeight.SemiBold,
+                        style = MaterialTheme.typography.subtitle1.copy(fontWeight = FontWeight.SemiBold),
                         color = MaterialTheme.colors.onSurface
                     )
                     Spacer(modifier = Modifier.height(2.dp))
@@ -409,7 +408,7 @@ private fun JournalEntryCard(
                             fontSize = 14.sp,
                             modifier = Modifier.padding(end = 8.dp, top = 1.dp)
                         )
-                        Text(
+                        LinkifiedText(
                             text = item.text,
                             style = MaterialTheme.typography.body2,
                             color = MaterialTheme.colors.onSurface.copy(alpha = 0.85f)
@@ -428,7 +427,7 @@ private fun JournalEntryCard(
                     modifier = Modifier.padding(start = 4.dp)
                 )
                 Spacer(modifier = Modifier.height(4.dp))
-                Text(
+                LinkifiedText(
                     text = entry.note,
                     style = MaterialTheme.typography.body2,
                     color = MaterialTheme.colors.onSurface.copy(alpha = 0.85f),

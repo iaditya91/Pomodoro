@@ -136,7 +136,12 @@ data class TodoTask(
      * Optional end of the task's time slot. Only its time of day matters, and it is
      * only meaningful alongside [scheduledTime], which is the start.
      */
-    val endTime: Long? = null
+    val endTime: Long? = null,
+    /**
+     * When the task was ticked off, or null while it is open. A non-repeatable task
+     * done on an earlier day is archived by the day rollover, so it drops off the lists.
+     */
+    val completedAt: Long? = null
 ) {
     /** Minutes the slot runs past midnight-of-day for start/end, or null when unset. */
     val startMinuteOfDay: Int? get() = scheduledTime?.let { minuteOfDay(it) }
@@ -1009,7 +1014,9 @@ class TimerViewModel(application: Application) : AndroidViewModel(application) {
         val task = existing.find { it.id == id } ?: return
         val nowDone = !task.isDone
         _todoTasks.postValue(existing.map {
-            if (it.id == id) it.copy(isDone = nowDone) else it
+            if (it.id == id) {
+                it.copy(isDone = nowDone, completedAt = if (nowDone) System.currentTimeMillis() else null)
+            } else it
         })
         syncTaskCompletionToJournal(task, nowDone)
     }
@@ -1071,6 +1078,13 @@ class TimerViewModel(application: Application) : AndroidViewModel(application) {
         val updated = tasks.map { task ->
             if (task.section == TodoSection.ARCHIVED) {
                 task
+            } else if (
+                !task.isRepeatable && task.isDone &&
+                (task.completedAt?.let { !isToday(it) } ?: dayChanged)
+            ) {
+                // Ticked off on an earlier day: move it out of Today/Planned. Tasks done
+                // before completedAt existed have no date, so they go at the next rollover.
+                task.copy(section = TodoSection.ARCHIVED)
             } else if (
                 dayChanged && !task.isRepeatable && task.section == TodoSection.TODAY &&
                 (task.scheduledTime != null || task.scheduledDate != null) &&

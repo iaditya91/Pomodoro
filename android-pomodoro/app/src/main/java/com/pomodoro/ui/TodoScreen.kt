@@ -285,7 +285,11 @@ fun TodoScreen(
                 onAddAtSlot = { text, slotMillis -> viewModel.addTodoTaskAtSlot(text, slotMillis) },
                 onAssignToSlot = { id, slotMillis -> viewModel.assignTodoToSlot(id, slotMillis) },
                 onUnschedule = { id -> viewModel.unscheduleTodoTime(id) },
-                onEditTask = { task -> editingTask = task }
+                onEditTask = { task -> editingTask = task },
+                onPlayTask = { task ->
+                    viewModel.startFocusWithTask(ctx, task.text, task.subtasks, task.focusMinutes)
+                    onStartTask()
+                }
             )
             Spacer(modifier = Modifier.height(20.dp))
         }
@@ -443,7 +447,12 @@ fun TodoScreen(
                 viewModel.assignTodoToSlot(id, slotMillis)
             },
             onUnschedule = { id -> viewModel.unscheduleTodoTime(id) },
-            onEditTask = { task -> editingTask = task }
+            onEditTask = { task -> editingTask = task },
+            onPlayTask = { task ->
+                showTimebox = false
+                viewModel.startFocusWithTask(ctx, task.text, task.subtasks, task.focusMinutes)
+                onStartTask()
+            }
         )
     }
 }
@@ -1685,7 +1694,8 @@ private fun TimeboxDialog(
     onAddAtSlot: (text: String, slotMillis: Long) -> Unit,
     onAssignToSlot: (taskId: Long, slotMillis: Long) -> Unit,
     onUnschedule: (taskId: Long) -> Unit,
-    onEditTask: (TodoTask) -> Unit
+    onEditTask: (TodoTask) -> Unit,
+    onPlayTask: (TodoTask) -> Unit
 ) {
     Dialog(onDismissRequest = onDismiss) {
         Card(
@@ -1705,7 +1715,8 @@ private fun TimeboxDialog(
                 onEditTask = { task ->
                     onEditTask(task)
                     onDismiss()
-                }
+                },
+                onPlayTask = onPlayTask
             )
         }
     }
@@ -1718,7 +1729,8 @@ private fun InlineTimebox(
     onAddAtSlot: (text: String, slotMillis: Long) -> Unit,
     onAssignToSlot: (taskId: Long, slotMillis: Long) -> Unit,
     onUnschedule: (taskId: Long) -> Unit,
-    onEditTask: (TodoTask) -> Unit
+    onEditTask: (TodoTask) -> Unit,
+    onPlayTask: (TodoTask) -> Unit
 ) {
     Card(
         shape = RoundedCornerShape(16.dp),
@@ -1733,6 +1745,7 @@ private fun InlineTimebox(
             onAssignToSlot = onAssignToSlot,
             onUnschedule = onUnschedule,
             onEditTask = onEditTask,
+            onPlayTask = onPlayTask,
             // The screen itself scrolls, so the hour list needs a fixed height.
             hoursModifier = Modifier.height(320.dp)
         )
@@ -1751,6 +1764,7 @@ private fun TimeboxContent(
     onAssignToSlot: (taskId: Long, slotMillis: Long) -> Unit,
     onUnschedule: (taskId: Long) -> Unit,
     onEditTask: (TodoTask) -> Unit,
+    onPlayTask: (TodoTask) -> Unit,
     hoursModifier: Modifier = Modifier
 ) {
     val hourLabelFormat = SimpleDateFormat("h:mm a", Locale.getDefault())
@@ -2012,9 +2026,26 @@ private fun TimeboxContent(
                                             MaterialTheme.colors.primary.copy(alpha = 0.12f),
                                             RoundedCornerShape(10.dp)
                                         )
-                                        .padding(start = 12.dp, top = 4.dp, bottom = 4.dp),
+                                        .padding(
+                                            start = if (task.isDone) 12.dp else 2.dp,
+                                            top = 4.dp,
+                                            bottom = 4.dp
+                                        ),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
+                                    if (!task.isDone) {
+                                        IconButton(
+                                            onClick = { onPlayTask(task) },
+                                            modifier = Modifier.size(32.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.PlayArrow,
+                                                contentDescription = "Start focus session",
+                                                tint = MaterialTheme.colors.primary,
+                                                modifier = Modifier.size(20.dp)
+                                            )
+                                        }
+                                    }
                                     Row(
                                         modifier = Modifier
                                             .weight(1f)
