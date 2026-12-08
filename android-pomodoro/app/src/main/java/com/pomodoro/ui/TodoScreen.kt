@@ -89,6 +89,21 @@ import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 
+/** Calendar day of [millis] as a sortable number (yyyy * 1000 + day-of-year). */
+private fun dayKey(millis: Long): Int {
+    val c = Calendar.getInstance().apply { timeInMillis = millis }
+    return c.get(Calendar.YEAR) * 1000 + c.get(Calendar.DAY_OF_YEAR)
+}
+
+/**
+ * Orders tasks by scheduled day, then start time. Within a day, timed tasks come
+ * before date-only ones; tasks with neither date nor time go last. A time without
+ * a date counts as that time's own day (for Today tasks, that is today).
+ */
+private val scheduleOrder: Comparator<TodoTask> = compareBy<TodoTask, Int?>(nullsLast()) { t ->
+    (t.scheduledDate ?: t.scheduledTime)?.let { dayKey(it) }
+}.thenBy(nullsLast()) { it.startMinuteOfDay }
+
 @Composable
 fun TodoScreen(
     viewModel: TimerViewModel,
@@ -98,9 +113,12 @@ fun TodoScreen(
     val ctx = LocalContext.current
     var inputText by remember { mutableStateOf("") }
 
-    // Highest priority first; sortedBy is stable, so equal priorities keep their order.
-    val todayTasks = tasks.filter { it.section == TodoSection.TODAY }.sortedBy { it.priority.ordinal }
+    // Scheduled tasks first, by date then time; unscheduled ones last. Today keeps
+    // priority as the tie-breaker. Sorting is stable, so remaining ties keep their order.
+    val todayTasks = tasks.filter { it.section == TodoSection.TODAY }
+        .sortedWith(scheduleOrder.thenBy { it.priority.ordinal })
     val plannedTasks = tasks.filter { it.section == TodoSection.PLANNED }
+        .sortedWith(scheduleOrder)
     val archivedTasks = tasks.filter { it.section == TodoSection.ARCHIVED }
 
     var todayExpanded by rememberSaveable { mutableStateOf(true) }
