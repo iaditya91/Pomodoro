@@ -75,6 +75,7 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInParent
 import android.app.DatePickerDialog
 import android.app.TimePickerDialog
+import android.widget.Toast
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
@@ -389,8 +390,8 @@ fun TodoScreen(
             task = task,
             isToday = task.section == TodoSection.TODAY,
             onDismiss = { editingTask = null },
-            onSave = { name, desc, subtasks, date, time, isRepeatable, priority, addPlanning, focusMinutes ->
-                viewModel.updateTodoTask(task.id, name, desc, subtasks, date, time, isRepeatable, priority, addPlanning, focusMinutes)
+            onSave = { name, desc, subtasks, date, time, endTime, isRepeatable, priority, addPlanning, focusMinutes ->
+                viewModel.updateTodoTask(task.id, name, desc, subtasks, date, time, isRepeatable, priority, addPlanning, focusMinutes, endTime)
                 editingTask = null
             },
             onMovePlanned = if (task.section == TodoSection.TODAY) {
@@ -414,6 +415,14 @@ fun TodoScreen(
             onEditTask = { task -> editingTask = task }
         )
     }
+}
+
+/** "9:30 AM", or "9:30 AM – 11:00 AM" when the task also has an end time. Null if untimed. */
+private fun timeRangeLabel(task: TodoTask, format: SimpleDateFormat): String? {
+    val start = task.scheduledTime ?: return null
+    val end = task.endTime?.takeIf { task.endMinuteOfDay != null }
+    return if (end != null) "${format.format(Date(start))} – ${format.format(Date(end))}"
+    else format.format(Date(start))
 }
 
 @Composable
@@ -738,7 +747,7 @@ private fun TodayTaskCard(
                     ) {
                         if (task.scheduledTime != null) {
                             Text(
-                                text = timeFormat.format(Date(task.scheduledTime)),
+                                text = timeRangeLabel(task, timeFormat).orEmpty(),
                                 style = MaterialTheme.typography.caption,
                                 color = MaterialTheme.colors.primary.copy(alpha = 0.8f)
                             )
@@ -877,7 +886,7 @@ private fun PlannedTaskCard(
                         if (task.scheduledDate != null) append(dateFormat.format(Date(task.scheduledDate)))
                         if (task.scheduledTime != null) {
                             if (isNotEmpty()) append(" at ")
-                            append(timeFormat.format(Date(task.scheduledTime)))
+                            append(timeRangeLabel(task, timeFormat))
                         }
                     }
                     Row(
@@ -984,7 +993,7 @@ private fun TaskDetailDialog(
     task: TodoTask,
     isToday: Boolean,
     onDismiss: () -> Unit,
-    onSave: (name: String, description: String, subtasks: List<TodoSubtask>, date: Long?, time: Long?, isRepeatable: Boolean, priority: TaskPriority, addPlanning: Boolean, focusMinutes: Int?) -> Unit,
+    onSave: (name: String, description: String, subtasks: List<TodoSubtask>, date: Long?, time: Long?, endTime: Long?, isRepeatable: Boolean, priority: TaskPriority, addPlanning: Boolean, focusMinutes: Int?) -> Unit,
     onMovePlanned: (() -> Unit)? = null,
     onMoveArchive: (() -> Unit)? = null
 ) {
@@ -995,6 +1004,8 @@ private fun TaskDetailDialog(
     var newSubtaskText by remember { mutableStateOf("") }
     var selectedDate by remember { mutableStateOf(task.scheduledDate) }
     var selectedTime by remember { mutableStateOf(task.scheduledTime) }
+    // Optional; only kept while it is later in the day than the start time.
+    var selectedEndTime by remember { mutableStateOf(task.endTime.takeIf { task.endMinuteOfDay != null }) }
     var isRepeatable by remember { mutableStateOf(task.isRepeatable) }
     var priority by remember { mutableStateOf(task.priority) }
     var addPlanning by remember { mutableStateOf(false) }
@@ -1357,69 +1368,139 @@ private fun TaskDetailDialog(
 
                 Spacer(modifier = Modifier.height(16.dp))
 
-                // Date picker row
-                Text(
-                    text = "Date",
-                    style = MaterialTheme.typography.caption,
-                    fontWeight = FontWeight.Medium,
-                    color = MaterialTheme.colors.onSurface.copy(alpha = 0.6f)
-                )
-                Spacer(modifier = Modifier.height(4.dp))
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(
-                            MaterialTheme.colors.background,
-                            RoundedCornerShape(12.dp)
+                // Date and time pickers, side by side.
+                Row(modifier = Modifier.fillMaxWidth()) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Date",
+                            style = MaterialTheme.typography.caption,
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colors.onSurface.copy(alpha = 0.6f)
                         )
-                        .let { mod ->
-                            if (isToday) mod else mod.clickable {
-                                val cal = Calendar.getInstance()
-                                if (selectedDate != null) cal.timeInMillis = selectedDate!!
-                                DatePickerDialog(
-                                    ctx,
-                                    { _, y, m, d ->
-                                        val picked = Calendar.getInstance()
-                                        picked.set(y, m, d, 0, 0, 0)
-                                        picked.set(Calendar.MILLISECOND, 0)
-                                        selectedDate = picked.timeInMillis
-                                    },
-                                    cal.get(Calendar.YEAR),
-                                    cal.get(Calendar.MONTH),
-                                    cal.get(Calendar.DAY_OF_MONTH)
-                                ).show()
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(MaterialTheme.colors.background)
+                                .let { mod ->
+                                    // Today tasks are pinned to today, so their date can't be changed.
+                                    if (isToday) mod else mod.clickable {
+                                        val cal = Calendar.getInstance()
+                                        if (selectedDate != null) cal.timeInMillis = selectedDate!!
+                                        DatePickerDialog(
+                                            ctx,
+                                            { _, y, m, d ->
+                                                val picked = Calendar.getInstance()
+                                                picked.set(y, m, d, 0, 0, 0)
+                                                picked.set(Calendar.MILLISECOND, 0)
+                                                selectedDate = picked.timeInMillis
+                                            },
+                                            cal.get(Calendar.YEAR),
+                                            cal.get(Calendar.MONTH),
+                                            cal.get(Calendar.DAY_OF_MONTH)
+                                        ).show()
+                                    }
+                                }
+                                .padding(horizontal = 12.dp)
+                                .height(48.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = if (isToday) "Today"
+                                else if (selectedDate != null) dateFormat.format(Date(selectedDate!!))
+                                else "Pick a date",
+                                style = MaterialTheme.typography.body2,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                color = if (!isToday && selectedDate != null)
+                                    MaterialTheme.colors.onSurface
+                                else
+                                    MaterialTheme.colors.onSurface.copy(alpha = 0.4f)
+                            )
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.width(8.dp))
+
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Start time",
+                            style = MaterialTheme.typography.caption,
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colors.onSurface.copy(alpha = 0.6f)
+                        )
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(MaterialTheme.colors.background)
+                                .clickable {
+                                    val cal = Calendar.getInstance()
+                                    if (selectedTime != null) cal.timeInMillis = selectedTime!!
+                                    TimePickerDialog(
+                                        ctx,
+                                        { _, h, m ->
+                                            val picked = Calendar.getInstance()
+                                            picked.set(Calendar.HOUR_OF_DAY, h)
+                                            picked.set(Calendar.MINUTE, m)
+                                            picked.set(Calendar.SECOND, 0)
+                                            picked.set(Calendar.MILLISECOND, 0)
+                                            selectedTime = picked.timeInMillis
+                                            // A start moved to or past the end makes the end meaningless.
+                                            selectedEndTime?.let { end ->
+                                                if (minuteOfDay(end) <= minuteOfDay(picked.timeInMillis)) {
+                                                    selectedEndTime = null
+                                                    Toast.makeText(ctx, "End time cleared: it was not after the new start", Toast.LENGTH_SHORT).show()
+                                                }
+                                            }
+                                        },
+                                        cal.get(Calendar.HOUR_OF_DAY),
+                                        cal.get(Calendar.MINUTE),
+                                        false
+                                    ).show()
+                                }
+                                .padding(start = 12.dp, end = 4.dp)
+                                .height(48.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = if (selectedTime != null) timeFormat.format(Date(selectedTime!!))
+                                else "Pick a time",
+                                style = MaterialTheme.typography.body2,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                color = if (selectedTime != null)
+                                    MaterialTheme.colors.onSurface
+                                else
+                                    MaterialTheme.colors.onSurface.copy(alpha = 0.4f),
+                                modifier = Modifier.weight(1f)
+                            )
+                            if (selectedTime != null) {
+                                Icon(
+                                    imageVector = Icons.Default.Close,
+                                    contentDescription = "Reset time",
+                                    tint = MaterialTheme.colors.onSurface.copy(alpha = 0.5f),
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .clickable {
+                                            selectedTime = null
+                                            selectedEndTime = null
+                                        }
+                                        .padding(8.dp)
+                                        .size(16.dp)
+                                )
                             }
                         }
-                        .padding(horizontal = 16.dp, vertical = 14.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = if (isToday) "Today"
-                        else if (selectedDate != null) dateFormat.format(Date(selectedDate!!))
-                        else "Pick a date",
-                        style = MaterialTheme.typography.body1,
-                        color = if (isToday)
-                            MaterialTheme.colors.onSurface.copy(alpha = 0.4f)
-                        else if (selectedDate != null)
-                            MaterialTheme.colors.onSurface
-                        else
-                            MaterialTheme.colors.onSurface.copy(alpha = 0.4f)
-                    )
-                    if (isToday) {
-                        Spacer(modifier = Modifier.weight(1f))
-                        Text(
-                            text = "Disabled for today tasks",
-                            style = MaterialTheme.typography.caption,
-                            color = MaterialTheme.colors.onSurface.copy(alpha = 0.3f)
-                        )
                     }
                 }
 
                 Spacer(modifier = Modifier.height(12.dp))
 
-                // Time picker row
+                // Optional end time; needs a start time to be measured against.
                 Text(
-                    text = "Time",
+                    text = "End time (optional)",
                     style = MaterialTheme.typography.caption,
                     fontWeight = FontWeight.Medium,
                     color = MaterialTheme.colors.onSurface.copy(alpha = 0.6f)
@@ -1428,85 +1509,107 @@ private fun TaskDetailDialog(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .background(
-                            MaterialTheme.colors.background,
-                            RoundedCornerShape(12.dp)
-                        )
-                        .clickable {
-                            val cal = Calendar.getInstance()
-                            if (selectedTime != null) cal.timeInMillis = selectedTime!!
-                            TimePickerDialog(
-                                ctx,
-                                { _, h, m ->
-                                    val picked = Calendar.getInstance()
-                                    picked.set(Calendar.HOUR_OF_DAY, h)
-                                    picked.set(Calendar.MINUTE, m)
-                                    picked.set(Calendar.SECOND, 0)
-                                    picked.set(Calendar.MILLISECOND, 0)
-                                    selectedTime = picked.timeInMillis
-                                },
-                                cal.get(Calendar.HOUR_OF_DAY),
-                                cal.get(Calendar.MINUTE),
-                                false
-                            ).show()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(MaterialTheme.colors.background)
+                        .let { mod ->
+                            val start = selectedTime
+                            if (start == null) mod else mod.clickable {
+                                // Open on the current end, or an hour after the start.
+                                val cal = Calendar.getInstance().apply {
+                                    timeInMillis = selectedEndTime ?: (start + 60 * 60_000L)
+                                }
+                                TimePickerDialog(
+                                    ctx,
+                                    { _, h, m ->
+                                        val picked = Calendar.getInstance().apply {
+                                            timeInMillis = start
+                                            set(Calendar.HOUR_OF_DAY, h)
+                                            set(Calendar.MINUTE, m)
+                                            set(Calendar.SECOND, 0)
+                                            set(Calendar.MILLISECOND, 0)
+                                        }.timeInMillis
+                                        if (minuteOfDay(picked) > minuteOfDay(start)) {
+                                            selectedEndTime = picked
+                                        } else {
+                                            Toast.makeText(ctx, "End time must be after the start time", Toast.LENGTH_SHORT).show()
+                                        }
+                                    },
+                                    cal.get(Calendar.HOUR_OF_DAY),
+                                    cal.get(Calendar.MINUTE),
+                                    false
+                                ).show()
+                            }
                         }
-                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                        .padding(start = 12.dp, end = 4.dp)
+                        .height(48.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = if (selectedTime != null) timeFormat.format(Date(selectedTime!!))
-                        else "Pick a time",
-                        style = MaterialTheme.typography.body1,
-                        color = if (selectedTime != null)
+                        text = when {
+                            selectedTime == null -> "Set a start time first"
+                            selectedEndTime != null -> timeFormat.format(Date(selectedEndTime!!))
+                            else -> "Pick an end time"
+                        },
+                        style = MaterialTheme.typography.body2,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        color = if (selectedEndTime != null)
                             MaterialTheme.colors.onSurface
                         else
                             MaterialTheme.colors.onSurface.copy(alpha = 0.4f),
                         modifier = Modifier.weight(1f)
                     )
-                    if (selectedTime != null) {
-                        Text(
-                            text = "Reset time",
-                            style = MaterialTheme.typography.body2,
-                            color = MaterialTheme.colors.primary,
-                            fontWeight = FontWeight.Medium,
+                    if (selectedEndTime != null) {
+                        Icon(
+                            imageVector = Icons.Default.Close,
+                            contentDescription = "Clear end time",
+                            tint = MaterialTheme.colors.onSurface.copy(alpha = 0.5f),
                             modifier = Modifier
                                 .clip(RoundedCornerShape(8.dp))
-                                .clickable { selectedTime = null }
-                                .padding(horizontal = 8.dp, vertical = 4.dp)
+                                .clickable { selectedEndTime = null }
+                                .padding(8.dp)
+                                .size(16.dp)
                         )
                     }
                 }
 
-                if (onMovePlanned != null) {
+                // Move actions sit side by side on one row.
+                if (onMovePlanned != null || onMoveArchive != null) {
                     Spacer(modifier = Modifier.height(12.dp))
-                    Text(
-                        text = "Move to Planned",
-                        style = MaterialTheme.typography.body2,
-                        color = MaterialTheme.colors.primary,
-                        fontWeight = FontWeight.Medium,
-                        modifier = Modifier
-                            .clickable {
-                                onMovePlanned()
-                                onDismiss()
-                            }
-                            .padding(vertical = 6.dp)
-                    )
-                }
-
-                if (onMoveArchive != null) {
-                    if (onMovePlanned == null) Spacer(modifier = Modifier.height(12.dp))
-                    Text(
-                        text = "Move to Archive",
-                        style = MaterialTheme.typography.body2,
-                        color = MaterialTheme.colors.primary,
-                        fontWeight = FontWeight.Medium,
-                        modifier = Modifier
-                            .clickable {
-                                onMoveArchive()
-                                onDismiss()
-                            }
-                            .padding(vertical = 6.dp)
-                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        if (onMovePlanned != null) {
+                            Text(
+                                text = "Move to Planned",
+                                style = MaterialTheme.typography.body2,
+                                color = MaterialTheme.colors.primary,
+                                fontWeight = FontWeight.Medium,
+                                modifier = Modifier
+                                    .clickable {
+                                        onMovePlanned()
+                                        onDismiss()
+                                    }
+                                    .padding(vertical = 6.dp)
+                            )
+                            Spacer(modifier = Modifier.weight(1f))
+                        }
+                        if (onMoveArchive != null) {
+                            Text(
+                                text = "Move to Archive",
+                                style = MaterialTheme.typography.body2,
+                                color = MaterialTheme.colors.primary,
+                                fontWeight = FontWeight.Medium,
+                                modifier = Modifier
+                                    .clickable {
+                                        onMoveArchive()
+                                        onDismiss()
+                                    }
+                                    .padding(vertical = 6.dp)
+                            )
+                        }
+                    }
                 }
 
                 Spacer(modifier = Modifier.height(20.dp))
@@ -1529,7 +1632,7 @@ private fun TaskDetailDialog(
                         color = MaterialTheme.colors.primary,
                         modifier = Modifier
                             .clickable {
-                                onSave(taskName, description, subtasks, selectedDate, selectedTime, isRepeatable, priority, addPlanning, focusMinutesText.toIntOrNull())
+                                onSave(taskName, description, subtasks, selectedDate, selectedTime, selectedEndTime, isRepeatable, priority, addPlanning, focusMinutesText.toIntOrNull())
                                 onDismiss()
                             }
                             .background(
@@ -1595,7 +1698,8 @@ private fun TimeboxDialog(
 
     val currentHourIndex = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
 
-    // Bucket tasks into 24 hourly slots for the selected day.
+    // Bucket tasks into 24 hourly slots for the selected day. A task with an end
+    // time appears in every hour its slot covers.
     val slotTasks: List<List<TodoTask>> = remember(tasks, selectedDayStart) {
         val buckets = Array(24) { mutableListOf<TodoTask>() }
         tasks.forEach { task ->
@@ -1612,7 +1716,9 @@ private fun TimeboxDialog(
             } ?: (isSelectedToday && task.section == TodoSection.TODAY)
             if (!dateMatches) return@forEach
             val hour = taskCal.get(Calendar.HOUR_OF_DAY)
-            buckets[hour].add(task)
+            // Ending exactly on the hour (e.g. 11:00) does not spill into that hour.
+            val lastHour = task.endMinuteOfDay?.let { (it - 1) / 60 } ?: hour
+            for (h in hour..maxOf(hour, lastHour)) buckets[h].add(task)
         }
         buckets.map { it.toList() }
     }
@@ -1840,7 +1946,8 @@ private fun TimeboxDialog(
                                                     modifier = Modifier.weight(1f)
                                                 )
                                                 Text(
-                                                    text = hourLabelFormat.format(Date(task.scheduledTime ?: slotMillis)),
+                                                    text = timeRangeLabel(task, hourLabelFormat)
+                                                        ?: hourLabelFormat.format(Date(slotMillis)),
                                                     style = MaterialTheme.typography.caption,
                                                     color = MaterialTheme.colors.primary
                                                 )

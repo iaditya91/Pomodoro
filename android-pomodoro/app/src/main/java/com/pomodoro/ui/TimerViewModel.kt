@@ -131,8 +131,27 @@ data class TodoTask(
     val isRepeatable: Boolean = false,
     val priority: TaskPriority = TaskPriority.P4,
     /** Focus length for this task in minutes; null means use the default from Settings. */
-    val focusMinutes: Int? = null
-)
+    val focusMinutes: Int? = null,
+    /**
+     * Optional end of the task's time slot. Only its time of day matters, and it is
+     * only meaningful alongside [scheduledTime], which is the start.
+     */
+    val endTime: Long? = null
+) {
+    /** Minutes the slot runs past midnight-of-day for start/end, or null when unset. */
+    val startMinuteOfDay: Int? get() = scheduledTime?.let { minuteOfDay(it) }
+    val endMinuteOfDay: Int?
+        get() {
+            val start = startMinuteOfDay ?: return null
+            return endTime?.let { minuteOfDay(it) }?.takeIf { it > start }
+        }
+}
+
+/** Minutes since local midnight for the given instant. */
+fun minuteOfDay(millis: Long): Int {
+    val c = Calendar.getInstance().apply { timeInMillis = millis }
+    return c.get(Calendar.HOUR_OF_DAY) * 60 + c.get(Calendar.MINUTE)
+}
 
 data class RoutineSubtask(
     val id: Long = System.nanoTime(),
@@ -931,7 +950,7 @@ class TimerViewModel(application: Application) : AndroidViewModel(application) {
     fun unscheduleTodoTime(id: Long) {
         val existing = _todoTasks.value ?: return
         _todoTasks.postValue(existing.map {
-            if (it.id == id) it.copy(scheduledTime = null) else it
+            if (it.id == id) it.copy(scheduledTime = null, endTime = null) else it
         })
     }
 
@@ -973,7 +992,7 @@ class TimerViewModel(application: Application) : AndroidViewModel(application) {
         val existing = _todoTasks.value ?: return
         _todoTasks.postValue(existing.map {
             if (it.id == id) {
-                it.copy(section = TodoSection.PLANNED, scheduledDate = null, scheduledTime = null)
+                it.copy(section = TodoSection.PLANNED, scheduledDate = null, scheduledTime = null, endTime = null)
             } else it
         })
     }
@@ -1058,7 +1077,7 @@ class TimerViewModel(application: Application) : AndroidViewModel(application) {
                 task.scheduledDate?.let { isToday(it) } != true
             ) {
                 // Left over from a previous day: keep the task, drop its time slot.
-                task.copy(scheduledDate = null, scheduledTime = null)
+                task.copy(scheduledDate = null, scheduledTime = null, endTime = null)
             } else if (task.isRepeatable) {
                 val isAlreadyToday = task.scheduledDate?.let { d ->
                     val c = Calendar.getInstance().apply { timeInMillis = d }
@@ -1097,7 +1116,7 @@ class TimerViewModel(application: Application) : AndroidViewModel(application) {
         })
     }
 
-    fun updateTodoTask(id: Long, name: String, description: String, subtasks: List<TodoSubtask>, scheduledDate: Long?, scheduledTime: Long?, isRepeatable: Boolean, priority: TaskPriority, addPlanning: Boolean = false, focusMinutes: Int? = null) {
+    fun updateTodoTask(id: Long, name: String, description: String, subtasks: List<TodoSubtask>, scheduledDate: Long?, scheduledTime: Long?, isRepeatable: Boolean, priority: TaskPriority, addPlanning: Boolean = false, focusMinutes: Int? = null, endTime: Long? = null) {
         val existing = _todoTasks.value ?: return
         val today = Calendar.getInstance()
         val todayYear = today.get(Calendar.YEAR)
@@ -1129,7 +1148,11 @@ class TimerViewModel(application: Application) : AndroidViewModel(application) {
                     section = newSection,
                     isRepeatable = isRepeatable,
                     priority = priority,
-                    focusMinutes = focusMinutes?.takeIf { m -> m > 0 }
+                    focusMinutes = focusMinutes?.takeIf { m -> m > 0 },
+                    // An end time needs a start, and has to come after it.
+                    endTime = endTime?.takeIf { e ->
+                        scheduledTime != null && minuteOfDay(e) > minuteOfDay(scheduledTime)
+                    }
                 )
                 if (addPlanning) {
                     // Duplicate of the task, listed just before it since planning comes first.
