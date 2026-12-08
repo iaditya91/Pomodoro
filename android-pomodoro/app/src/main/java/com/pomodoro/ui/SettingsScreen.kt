@@ -86,6 +86,7 @@ object SettingsPrefs {
     private const val KEY_FOCUS_CHECKLIST = "focus_checklist"
     private const val KEY_CHECKLIST_MODE = "checklist_mode"
     private const val KEY_BREAK_BEFORE_REVIEW = "break_before_review"
+    private const val KEY_TIMEBOX_ON_TODO = "timebox_on_todo"
 
     private val gson = Gson()
 
@@ -116,6 +117,18 @@ object SettingsPrefs {
         ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             .edit()
             .putBoolean(KEY_BREAK_BEFORE_REVIEW, breakFirst)
+            .apply()
+    }
+
+    /** True when the timebox is shown inline on the Todo screen, above Today. */
+    fun loadTimeboxOnTodo(ctx: Context): Boolean =
+        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .getBoolean(KEY_TIMEBOX_ON_TODO, false)
+
+    fun saveTimeboxOnTodo(ctx: Context, show: Boolean) {
+        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_TIMEBOX_ON_TODO, show)
             .apply()
     }
 
@@ -192,6 +205,7 @@ fun SettingsScreen(
         breakBeforeReview.value = value
         SettingsPrefs.saveBreakBeforeReview(ctx, value)
     }
+    var timeboxOnTodo by remember { mutableStateOf(SettingsPrefs.loadTimeboxOnTodo(ctx)) }
 
     Column(
         modifier = Modifier
@@ -303,6 +317,52 @@ fun SettingsScreen(
                     description = "Focus → Break → Review",
                     selected = breakBeforeReview.value,
                     onClick = { setBreakBeforeReview(true) }
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.height(24.dp))
+
+        // Todo Section
+        SectionHeader(title = "TODO")
+
+        Card(
+            backgroundColor = MaterialTheme.colors.surface,
+            shape = RoundedCornerShape(16.dp),
+            elevation = 1.dp,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp)
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(16.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Display timebox on todo screen",
+                        style = MaterialTheme.typography.body2,
+                        fontWeight = FontWeight.Medium,
+                        color = MaterialTheme.colors.onSurface
+                    )
+                    Text(
+                        text = "Show the timebox above Today",
+                        style = MaterialTheme.typography.caption,
+                        color = MaterialTheme.colors.onSurface.copy(alpha = 0.5f)
+                    )
+                }
+                Switch(
+                    checked = timeboxOnTodo,
+                    onCheckedChange = { enabled ->
+                        timeboxOnTodo = enabled
+                        SettingsPrefs.saveTimeboxOnTodo(ctx, enabled)
+                    },
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = MaterialTheme.colors.primary,
+                        checkedTrackColor = MaterialTheme.colors.primary.copy(alpha = 0.5f)
+                    )
                 )
             }
         }

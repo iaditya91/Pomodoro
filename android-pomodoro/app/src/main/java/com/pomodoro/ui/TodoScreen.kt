@@ -127,6 +127,8 @@ fun TodoScreen(
     var archiveExpanded by remember { mutableStateOf(false) }
     var editingTask by remember { mutableStateOf<TodoTask?>(null) }
     var showTimebox by rememberSaveable { mutableStateOf(false) }
+    // Read each time the tab opens, so a change in Settings shows up on return.
+    val timeboxOnTodo = remember { SettingsPrefs.loadTimeboxOnTodo(ctx) }
 
     // Android 14+ hands out the exact-alarm permission only on request; without it
     // reminders still fire, but the system may hold them back by several minutes.
@@ -276,6 +278,17 @@ fun TodoScreen(
         }
 
         Spacer(modifier = Modifier.height(20.dp))
+
+        if (timeboxOnTodo) {
+            InlineTimebox(
+                tasks = tasks,
+                onAddAtSlot = { text, slotMillis -> viewModel.addTodoTaskAtSlot(text, slotMillis) },
+                onAssignToSlot = { id, slotMillis -> viewModel.assignTodoToSlot(id, slotMillis) },
+                onUnschedule = { id -> viewModel.unscheduleTodoTime(id) },
+                onEditTask = { task -> editingTask = task }
+            )
+            Spacer(modifier = Modifier.height(20.dp))
+        }
 
         if (tasks.isEmpty()) {
             EmptyTodoPlaceholder()
@@ -743,7 +756,7 @@ private fun TodayTaskCard(
             if (task.description.isNotBlank() || task.scheduledTime != null || task.subtasks.isNotEmpty() || task.isRepeatable) {
                 Column(modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 4.dp)) {
                     if (task.description.isNotBlank()) {
-                        Text(
+                        LinkifiedText(
                             text = task.description,
                             style = MaterialTheme.typography.body2,
                             color = MaterialTheme.colors.onSurface.copy(alpha = 0.55f),
@@ -884,7 +897,7 @@ private fun PlannedTaskCard(
             if (task.description.isNotBlank() || task.subtasks.isNotEmpty() || task.scheduledDate != null || task.scheduledTime != null || task.isRepeatable) {
                 Column(modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 4.dp)) {
                     if (task.description.isNotBlank()) {
-                        Text(
+                        LinkifiedText(
                             text = task.description,
                             style = MaterialTheme.typography.body2,
                             color = MaterialTheme.colors.onSurface.copy(alpha = 0.55f),
@@ -1674,6 +1687,72 @@ private fun TimeboxDialog(
     onUnschedule: (taskId: Long) -> Unit,
     onEditTask: (TodoTask) -> Unit
 ) {
+    Dialog(onDismissRequest = onDismiss) {
+        Card(
+            shape = RoundedCornerShape(20.dp),
+            backgroundColor = MaterialTheme.colors.surface,
+            elevation = 8.dp,
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(max = 600.dp)
+        ) {
+            TimeboxContent(
+                tasks = tasks,
+                onClose = onDismiss,
+                onAddAtSlot = onAddAtSlot,
+                onAssignToSlot = onAssignToSlot,
+                onUnschedule = onUnschedule,
+                onEditTask = { task ->
+                    onEditTask(task)
+                    onDismiss()
+                }
+            )
+        }
+    }
+}
+
+/** The timebox shown inline on the Todo screen, above Today. */
+@Composable
+private fun InlineTimebox(
+    tasks: List<TodoTask>,
+    onAddAtSlot: (text: String, slotMillis: Long) -> Unit,
+    onAssignToSlot: (taskId: Long, slotMillis: Long) -> Unit,
+    onUnschedule: (taskId: Long) -> Unit,
+    onEditTask: (TodoTask) -> Unit
+) {
+    Card(
+        shape = RoundedCornerShape(16.dp),
+        backgroundColor = MaterialTheme.colors.surface,
+        elevation = 1.dp,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        TimeboxContent(
+            tasks = tasks,
+            onClose = null,
+            onAddAtSlot = onAddAtSlot,
+            onAssignToSlot = onAssignToSlot,
+            onUnschedule = onUnschedule,
+            onEditTask = onEditTask,
+            // The screen itself scrolls, so the hour list needs a fixed height.
+            hoursModifier = Modifier.height(320.dp)
+        )
+    }
+}
+
+/**
+ * Day switcher plus the 24 hourly slots. Shared by the popup and the inline
+ * timebox; [onClose] adds a close button to the header when non-null.
+ */
+@Composable
+private fun TimeboxContent(
+    tasks: List<TodoTask>,
+    onClose: (() -> Unit)?,
+    onAddAtSlot: (text: String, slotMillis: Long) -> Unit,
+    onAssignToSlot: (taskId: Long, slotMillis: Long) -> Unit,
+    onUnschedule: (taskId: Long) -> Unit,
+    onEditTask: (TodoTask) -> Unit,
+    hoursModifier: Modifier = Modifier
+) {
     val hourLabelFormat = SimpleDateFormat("h:mm a", Locale.getDefault())
     val dateFormat = SimpleDateFormat("EEE, MMM d", Locale.getDefault())
 
@@ -1743,268 +1822,258 @@ private fun TimeboxDialog(
 
     var addingForHour by remember { mutableStateOf<Int?>(null) }
 
-    Dialog(onDismissRequest = onDismiss) {
-        Card(
-            shape = RoundedCornerShape(20.dp),
-            backgroundColor = MaterialTheme.colors.surface,
-            elevation = 8.dp,
+    Column(modifier = Modifier.padding(16.dp)) {
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(max = 600.dp)
+                .heightIn(min = 36.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Column(modifier = Modifier.padding(16.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically
+            Text(
+                text = "Timebox",
+                style = MaterialTheme.typography.h6,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colors.onSurface,
+                modifier = Modifier.weight(1f)
+            )
+            if (onClose != null) {
+                IconButton(
+                    onClick = onClose,
+                    modifier = Modifier.size(36.dp)
                 ) {
-                    Text(
-                        text = "Timebox",
-                        style = MaterialTheme.typography.h6,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colors.onSurface,
-                        modifier = Modifier.weight(1f)
+                    Icon(
+                        imageVector = Icons.Default.Close,
+                        contentDescription = "Close timebox",
+                        tint = MaterialTheme.colors.onSurface.copy(alpha = 0.55f),
+                        modifier = Modifier.size(20.dp)
                     )
-                    IconButton(
-                        onClick = onDismiss,
-                        modifier = Modifier.size(36.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Close,
-                            contentDescription = "Close timebox",
-                            tint = MaterialTheme.colors.onSurface.copy(alpha = 0.55f),
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
                 }
+            }
+        }
 
-                Spacer(modifier = Modifier.height(8.dp))
+        Spacer(modifier = Modifier.height(8.dp))
 
-                // Day switcher: arrows step a day at a time, the label opens a calendar.
+        // Day switcher: arrows step a day at a time, the label opens a calendar.
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(
+                    MaterialTheme.colors.background,
+                    RoundedCornerShape(12.dp)
+                ),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            IconButton(
+                onClick = { shiftDay(-1) },
+                enabled = !isSelectedToday,
+                modifier = Modifier.size(40.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Default.KeyboardArrowLeft,
+                    contentDescription = "Previous day",
+                    tint = MaterialTheme.colors.onSurface.copy(
+                        alpha = if (isSelectedToday) 0.2f else 0.7f
+                    )
+                )
+            }
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable {
+                        val cal = Calendar.getInstance().apply { timeInMillis = selectedDayStart }
+                        DatePickerDialog(
+                            context,
+                            { _, year, month, day ->
+                                selectedDayStart = Calendar.getInstance().apply {
+                                    timeInMillis = todayStart
+                                    set(year, month, day)
+                                }.timeInMillis.coerceAtLeast(todayStart)
+                            },
+                            cal.get(Calendar.YEAR),
+                            cal.get(Calendar.MONTH),
+                            cal.get(Calendar.DAY_OF_MONTH)
+                        ).apply { datePicker.minDate = todayStart }.show()
+                    }
+                    .padding(vertical = 10.dp),
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = dayLabel,
+                    style = MaterialTheme.typography.body2,
+                    fontWeight = FontWeight.Medium,
+                    color = MaterialTheme.colors.primary
+                )
+                Icon(
+                    imageVector = Icons.Default.KeyboardArrowDown,
+                    contentDescription = "Pick a date",
+                    tint = MaterialTheme.colors.primary,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+            IconButton(
+                onClick = { shiftDay(1) },
+                modifier = Modifier.size(40.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Default.KeyboardArrowRight,
+                    contentDescription = "Next day",
+                    tint = MaterialTheme.colors.onSurface.copy(alpha = 0.7f)
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.height(12.dp))
+
+        // Open on the current hour rather than 12:00 AM. Rows differ in height
+        // (hours with tasks are taller), so the row's real offset is measured
+        // and the list jumps there once; after that the user scrolls freely.
+        val timeboxScroll = rememberScrollState()
+        var currentHourOffset by remember { mutableStateOf<Int?>(null) }
+        var didAutoScroll by remember { mutableStateOf(false) }
+        LaunchedEffect(currentHourOffset) {
+            val offset = currentHourOffset ?: return@LaunchedEffect
+            if (!didAutoScroll) {
+                timeboxScroll.scrollTo(offset)
+                didAutoScroll = true
+            }
+        }
+
+        Column(
+            modifier = hoursModifier
+                .fillMaxWidth()
+                .verticalScroll(timeboxScroll)
+        ) {
+            for (hour in 0..23) {
+                val slotMillis = slotMillisFor(hour)
+                val items = slotTasks[hour]
+                val isCurrentHour = isSelectedToday && hour == currentHourIndex
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .background(
-                            MaterialTheme.colors.background,
-                            RoundedCornerShape(12.dp)
-                        ),
-                    verticalAlignment = Alignment.CenterVertically
+                        .let { mod ->
+                            if (isCurrentHour) mod.onGloballyPositioned { coords ->
+                                currentHourOffset = coords.positionInParent().y.toInt()
+                            } else mod
+                        }
+                        .padding(vertical = 4.dp),
+                    verticalAlignment = Alignment.Top
                 ) {
-                    IconButton(
-                        onClick = { shiftDay(-1) },
-                        enabled = !isSelectedToday,
-                        modifier = Modifier.size(40.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.KeyboardArrowLeft,
-                            contentDescription = "Previous day",
-                            tint = MaterialTheme.colors.onSurface.copy(
-                                alpha = if (isSelectedToday) 0.2f else 0.7f
-                            )
-                        )
-                    }
-                    Row(
+                    // Left: time label
+                    Text(
+                        text = hourLabelFormat.format(Date(slotMillis)),
+                        style = MaterialTheme.typography.caption,
+                        fontWeight = if (isCurrentHour) FontWeight.Bold else FontWeight.Normal,
+                        color = if (isCurrentHour)
+                            MaterialTheme.colors.primary
+                        else
+                            MaterialTheme.colors.onSurface.copy(alpha = 0.6f),
                         modifier = Modifier
-                            .weight(1f)
-                            .clip(RoundedCornerShape(8.dp))
-                            .clickable {
-                                val cal = Calendar.getInstance().apply { timeInMillis = selectedDayStart }
-                                DatePickerDialog(
-                                    context,
-                                    { _, year, month, day ->
-                                        selectedDayStart = Calendar.getInstance().apply {
-                                            timeInMillis = todayStart
-                                            set(year, month, day)
-                                        }.timeInMillis.coerceAtLeast(todayStart)
-                                    },
-                                    cal.get(Calendar.YEAR),
-                                    cal.get(Calendar.MONTH),
-                                    cal.get(Calendar.DAY_OF_MONTH)
-                                ).apply { datePicker.minDate = todayStart }.show()
-                            }
-                            .padding(vertical = 10.dp),
-                        horizontalArrangement = Arrangement.Center,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = dayLabel,
-                            style = MaterialTheme.typography.body2,
-                            fontWeight = FontWeight.Medium,
-                            color = MaterialTheme.colors.primary
-                        )
-                        Icon(
-                            imageVector = Icons.Default.KeyboardArrowDown,
-                            contentDescription = "Pick a date",
-                            tint = MaterialTheme.colors.primary,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
-                    IconButton(
-                        onClick = { shiftDay(1) },
-                        modifier = Modifier.size(40.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.KeyboardArrowRight,
-                            contentDescription = "Next day",
-                            tint = MaterialTheme.colors.onSurface.copy(alpha = 0.7f)
-                        )
-                    }
-                }
+                            .width(72.dp)
+                            .padding(top = 12.dp)
+                    )
 
-                Spacer(modifier = Modifier.height(12.dp))
-
-                // Open on the current hour rather than 12:00 AM. Rows differ in height
-                // (hours with tasks are taller), so the row's real offset is measured
-                // and the list jumps there once; after that the user scrolls freely.
-                val timeboxScroll = rememberScrollState()
-                var currentHourOffset by remember { mutableStateOf<Int?>(null) }
-                var didAutoScroll by remember { mutableStateOf(false) }
-                LaunchedEffect(currentHourOffset) {
-                    val offset = currentHourOffset ?: return@LaunchedEffect
-                    if (!didAutoScroll) {
-                        timeboxScroll.scrollTo(offset)
-                        didAutoScroll = true
-                    }
-                }
-
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .verticalScroll(timeboxScroll)
-                ) {
-                    for (hour in 0..23) {
-                        val slotMillis = slotMillisFor(hour)
-                        val items = slotTasks[hour]
-                        val isCurrentHour = isSelectedToday && hour == currentHourIndex
+                    // Right: slot content
+                    if (items.isEmpty()) {
                         Row(
                             modifier = Modifier
-                                .fillMaxWidth()
-                                .let { mod ->
-                                    if (isCurrentHour) mod.onGloballyPositioned { coords ->
-                                        currentHourOffset = coords.positionInParent().y.toInt()
-                                    } else mod
-                                }
-                                .padding(vertical = 4.dp),
-                            verticalAlignment = Alignment.Top
+                                .weight(1f)
+                                .heightIn(min = 44.dp)
+                                .background(
+                                    MaterialTheme.colors.background,
+                                    RoundedCornerShape(10.dp)
+                                )
+                                .clickable { addingForHour = hour }
+                                .padding(horizontal = 12.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            // Left: time label
-                            Text(
-                                text = hourLabelFormat.format(Date(slotMillis)),
-                                style = MaterialTheme.typography.caption,
-                                fontWeight = if (isCurrentHour) FontWeight.Bold else FontWeight.Normal,
-                                color = if (isCurrentHour)
-                                    MaterialTheme.colors.primary
-                                else
-                                    MaterialTheme.colors.onSurface.copy(alpha = 0.6f),
-                                modifier = Modifier
-                                    .width(72.dp)
-                                    .padding(top = 12.dp)
+                            Icon(
+                                imageVector = Icons.Default.Add,
+                                contentDescription = "Add task at this hour",
+                                tint = MaterialTheme.colors.onSurface.copy(alpha = 0.35f),
+                                modifier = Modifier.size(16.dp)
                             )
-
-                            // Right: slot content
-                            if (items.isEmpty()) {
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = "Add task",
+                                style = MaterialTheme.typography.body2,
+                                color = MaterialTheme.colors.onSurface.copy(alpha = 0.4f)
+                            )
+                        }
+                    } else {
+                        Column(modifier = Modifier.weight(1f)) {
+                            items.forEach { task ->
                                 Row(
                                     modifier = Modifier
-                                        .weight(1f)
-                                        .heightIn(min = 44.dp)
+                                        .fillMaxWidth()
+                                        .padding(bottom = 4.dp)
                                         .background(
-                                            MaterialTheme.colors.background,
+                                            MaterialTheme.colors.primary.copy(alpha = 0.12f),
                                             RoundedCornerShape(10.dp)
                                         )
-                                        .clickable { addingForHour = hour }
-                                        .padding(horizontal = 12.dp, vertical = 12.dp),
+                                        .padding(start = 12.dp, top = 4.dp, bottom = 4.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Icon(
-                                        imageVector = Icons.Default.Add,
-                                        contentDescription = "Add task at this hour",
-                                        tint = MaterialTheme.colors.onSurface.copy(alpha = 0.35f),
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text(
-                                        text = "Add task",
-                                        style = MaterialTheme.typography.body2,
-                                        color = MaterialTheme.colors.onSurface.copy(alpha = 0.4f)
-                                    )
-                                }
-                            } else {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    items.forEach { task ->
-                                        Row(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .padding(bottom = 4.dp)
-                                                .background(
-                                                    MaterialTheme.colors.primary.copy(alpha = 0.12f),
-                                                    RoundedCornerShape(10.dp)
-                                                )
-                                                .padding(start = 12.dp, top = 4.dp, bottom = 4.dp),
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
-                                            Row(
-                                                modifier = Modifier
-                                                    .weight(1f)
-                                                    .clickable {
-                                                        onEditTask(task)
-                                                        onDismiss()
-                                                    }
-                                                    .padding(vertical = 6.dp),
-                                                verticalAlignment = Alignment.CenterVertically
-                                            ) {
-                                                Text(
-                                                    text = task.text,
-                                                    style = MaterialTheme.typography.body2.copy(
-                                                        textDecoration = if (task.isDone) TextDecoration.LineThrough else TextDecoration.None
-                                                    ),
-                                                    fontWeight = FontWeight.Medium,
-                                                    color = if (task.isDone)
-                                                        MaterialTheme.colors.onSurface.copy(alpha = 0.45f)
-                                                    else
-                                                        MaterialTheme.colors.onSurface,
-                                                    modifier = Modifier.weight(1f)
-                                                )
-                                                Text(
-                                                    text = timeRangeLabel(task, hourLabelFormat)
-                                                        ?: hourLabelFormat.format(Date(slotMillis)),
-                                                    style = MaterialTheme.typography.caption,
-                                                    color = MaterialTheme.colors.primary
-                                                )
-                                            }
-                                            IconButton(
-                                                onClick = { onUnschedule(task.id) },
-                                                modifier = Modifier.size(32.dp)
-                                            ) {
-                                                Icon(
-                                                    imageVector = Icons.Default.Close,
-                                                    contentDescription = "Untime task",
-                                                    tint = MaterialTheme.colors.onSurface.copy(alpha = 0.5f),
-                                                    modifier = Modifier.size(16.dp)
-                                                )
-                                            }
-                                        }
-                                    }
-                                    // Allow adding another task in the same hour
                                     Row(
                                         modifier = Modifier
-                                            .fillMaxWidth()
-                                            .clickable { addingForHour = hour }
-                                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                                            .weight(1f)
+                                            .clickable { onEditTask(task) }
+                                            .padding(vertical = 6.dp),
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        Icon(
-                                            imageVector = Icons.Default.Add,
-                                            contentDescription = "Add another task at this hour",
-                                            tint = MaterialTheme.colors.onSurface.copy(alpha = 0.35f),
-                                            modifier = Modifier.size(14.dp)
-                                        )
-                                        Spacer(modifier = Modifier.width(6.dp))
                                         Text(
-                                            text = "Add another",
+                                            text = task.text,
+                                            style = MaterialTheme.typography.body2.copy(
+                                                textDecoration = if (task.isDone) TextDecoration.LineThrough else TextDecoration.None
+                                            ),
+                                            fontWeight = FontWeight.Medium,
+                                            color = if (task.isDone)
+                                                MaterialTheme.colors.onSurface.copy(alpha = 0.45f)
+                                            else
+                                                MaterialTheme.colors.onSurface,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        Text(
+                                            text = timeRangeLabel(task, hourLabelFormat)
+                                                ?: hourLabelFormat.format(Date(slotMillis)),
                                             style = MaterialTheme.typography.caption,
-                                            color = MaterialTheme.colors.onSurface.copy(alpha = 0.45f)
+                                            color = MaterialTheme.colors.primary
+                                        )
+                                    }
+                                    IconButton(
+                                        onClick = { onUnschedule(task.id) },
+                                        modifier = Modifier.size(32.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.Close,
+                                            contentDescription = "Untime task",
+                                            tint = MaterialTheme.colors.onSurface.copy(alpha = 0.5f),
+                                            modifier = Modifier.size(16.dp)
                                         )
                                     }
                                 }
+                            }
+                            // Allow adding another task in the same hour
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { addingForHour = hour }
+                                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Add,
+                                    contentDescription = "Add another task at this hour",
+                                    tint = MaterialTheme.colors.onSurface.copy(alpha = 0.35f),
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = "Add another",
+                                    style = MaterialTheme.typography.caption,
+                                    color = MaterialTheme.colors.onSurface.copy(alpha = 0.45f)
+                                )
                             }
                         }
                     }
