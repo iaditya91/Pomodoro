@@ -13,7 +13,9 @@ import android.os.Vibrator
 import android.os.VibratorManager
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
+import com.pomodoro.ui.SettingsPrefs
 import com.pomodoro.ui.TimerMode
+import com.pomodoro.ui.nextTimerMode
 
 object NotificationHelper {
 
@@ -128,10 +130,16 @@ object NotificationHelper {
         REMINDER_ID_BASE + taskId.hashCode().mod(100_000)
 
     fun notifyTimerComplete(ctx: Context, completedMode: TimerMode) {
-        val (title, body) = when (completedMode) {
-            TimerMode.FOCUS -> "Focus Complete!" to "Great work! Time to review."
-            TimerMode.REVIEW -> "Review Complete!" to "Nice! Take a break now."
-            TimerMode.BREAK -> "Break Over!" to "Ready to focus again?"
+        val title = when (completedMode) {
+            TimerMode.FOCUS -> "Focus Complete!"
+            TimerMode.REVIEW -> "Review Complete!"
+            TimerMode.BREAK -> "Break Over!"
+        }
+        val next = nextTimerMode(completedMode, SettingsPrefs.loadBreakBeforeReview(ctx))
+        val body = when (next) {
+            TimerMode.REVIEW -> if (completedMode == TimerMode.FOCUS) "Great work! Time to review." else "Time to review."
+            TimerMode.BREAK -> if (completedMode == TimerMode.FOCUS) "Great work! Take a break now." else "Nice! Take a break now."
+            TimerMode.FOCUS -> "Ready to focus again?"
         }
 
         val intent = Intent(ctx, MainActivity::class.java).apply {

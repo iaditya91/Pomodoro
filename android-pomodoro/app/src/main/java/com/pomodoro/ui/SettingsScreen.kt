@@ -85,6 +85,7 @@ object SettingsPrefs {
     private const val KEY_BREAK = "break_minutes"
     private const val KEY_FOCUS_CHECKLIST = "focus_checklist"
     private const val KEY_CHECKLIST_MODE = "checklist_mode"
+    private const val KEY_BREAK_BEFORE_REVIEW = "break_before_review"
 
     private val gson = Gson()
 
@@ -103,6 +104,18 @@ object SettingsPrefs {
             .putInt(KEY_FOCUS, focus)
             .putInt(KEY_REVIEW, review)
             .putInt(KEY_BREAK, brk)
+            .apply()
+    }
+
+    /** True when the break should come right after focus, with the review after it. */
+    fun loadBreakBeforeReview(ctx: Context): Boolean =
+        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .getBoolean(KEY_BREAK_BEFORE_REVIEW, false)
+
+    fun saveBreakBeforeReview(ctx: Context, breakFirst: Boolean) {
+        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_BREAK_BEFORE_REVIEW, breakFirst)
             .apply()
     }
 
@@ -174,6 +187,11 @@ fun SettingsScreen(
     }
 
     val selectedTheme = ThemePreference.currentTheme
+    val breakBeforeReview = remember { mutableStateOf(SettingsPrefs.loadBreakBeforeReview(ctx)) }
+    fun setBreakBeforeReview(value: Boolean) {
+        breakBeforeReview.value = value
+        SettingsPrefs.saveBreakBeforeReview(ctx, value)
+    }
 
     Column(
         modifier = Modifier
@@ -256,6 +274,36 @@ fun SettingsScreen(
                 SettingsField(label = "Review (minutes)", state = reviewText)
                 Spacer(modifier = Modifier.height(16.dp))
                 SettingsField(label = "Break (minutes)", state = breakText)
+            }
+        }
+
+        Spacer(modifier = Modifier.height(24.dp))
+
+        // Session Order Section
+        SectionHeader(title = "AFTER FOCUS")
+
+        Card(
+            backgroundColor = MaterialTheme.colors.surface,
+            shape = RoundedCornerShape(16.dp),
+            elevation = 1.dp,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp)
+        ) {
+            Column(modifier = Modifier.padding(16.dp)) {
+                ThemeOption(
+                    label = "Review first",
+                    description = "Focus → Review → Break",
+                    selected = !breakBeforeReview.value,
+                    onClick = { setBreakBeforeReview(false) }
+                )
+
+                ThemeOption(
+                    label = "Break first",
+                    description = "Focus → Break → Review",
+                    selected = breakBeforeReview.value,
+                    onClick = { setBreakBeforeReview(true) }
+                )
             }
         }
 

@@ -28,6 +28,7 @@ data class BackupSettings(
     val focusMinutes: Int = 25,
     val reviewMinutes: Int = 5,
     val breakMinutes: Int = 15,
+    val breakBeforeReview: Boolean = false,
     val theme: String = "SYSTEM",
     val checklistMode: String = "CHECK",
     val focusChecklist: List<BackupChecklistItem> = emptyList()

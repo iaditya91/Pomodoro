@@ -23,6 +23,8 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.Card
+import androidx.compose.material.Checkbox
+import androidx.compose.material.CheckboxDefaults
 import androidx.compose.material.DropdownMenu
 import androidx.compose.material.DropdownMenuItem
 import androidx.compose.material.Icon
@@ -54,6 +56,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -385,8 +388,8 @@ fun TodoScreen(
             task = task,
             isToday = task.section == TodoSection.TODAY,
             onDismiss = { editingTask = null },
-            onSave = { name, desc, subtasks, date, time, isRepeatable, priority ->
-                viewModel.updateTodoTask(task.id, name, desc, subtasks, date, time, isRepeatable, priority)
+            onSave = { name, desc, subtasks, date, time, isRepeatable, priority, addPlanning ->
+                viewModel.updateTodoTask(task.id, name, desc, subtasks, date, time, isRepeatable, priority, addPlanning)
                 editingTask = null
             },
             onMovePlanned = if (task.section == TodoSection.TODAY) {
@@ -980,7 +983,7 @@ private fun TaskDetailDialog(
     task: TodoTask,
     isToday: Boolean,
     onDismiss: () -> Unit,
-    onSave: (name: String, description: String, subtasks: List<TodoSubtask>, date: Long?, time: Long?, isRepeatable: Boolean, priority: TaskPriority) -> Unit,
+    onSave: (name: String, description: String, subtasks: List<TodoSubtask>, date: Long?, time: Long?, isRepeatable: Boolean, priority: TaskPriority, addPlanning: Boolean) -> Unit,
     onMovePlanned: (() -> Unit)? = null,
     onMoveArchive: (() -> Unit)? = null
 ) {
@@ -993,6 +996,7 @@ private fun TaskDetailDialog(
     var selectedTime by remember { mutableStateOf(task.scheduledTime) }
     var isRepeatable by remember { mutableStateOf(task.isRepeatable) }
     var priority by remember { mutableStateOf(task.priority) }
+    var addPlanning by remember { mutableStateOf(false) }
 
     val dateFormat = SimpleDateFormat("MMM d, yyyy", Locale.getDefault())
     val timeFormat = SimpleDateFormat("h:mm a", Locale.getDefault())
@@ -1071,7 +1075,41 @@ private fun TaskDetailDialog(
                     )
                 )
 
-                Spacer(modifier = Modifier.height(16.dp))
+                // Add planning: on save, also creates a duplicate "Plan for <task>" task.
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable { addPlanning = !addPlanning },
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Checkbox(
+                        checked = addPlanning,
+                        onCheckedChange = { addPlanning = it },
+                        colors = CheckboxDefaults.colors(
+                            checkedColor = MaterialTheme.colors.primary,
+                            uncheckedColor = MaterialTheme.colors.onSurface.copy(alpha = 0.5f)
+                        )
+                    )
+                    Column {
+                        Text(
+                            text = "Add planning",
+                            style = MaterialTheme.typography.body2,
+                            color = MaterialTheme.colors.onSurface
+                        )
+                        if (addPlanning) {
+                            Text(
+                                text = "Creates \"Plan for ${taskName.trim().ifBlank { task.text }}\" on save",
+                                style = MaterialTheme.typography.caption,
+                                color = MaterialTheme.colors.onSurface.copy(alpha = 0.5f),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(8.dp))
 
                 // Priority selector: one segment per level, tinted with its color.
                 Text(
@@ -1453,7 +1491,7 @@ private fun TaskDetailDialog(
                         color = MaterialTheme.colors.primary,
                         modifier = Modifier
                             .clickable {
-                                onSave(taskName, description, subtasks, selectedDate, selectedTime, isRepeatable, priority)
+                                onSave(taskName, description, subtasks, selectedDate, selectedTime, isRepeatable, priority, addPlanning)
                                 onDismiss()
                             }
                             .background(

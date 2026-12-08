@@ -123,7 +123,11 @@ fun MainScreen(viewModel: TimerViewModel = viewModel()) {
     ) {
         // Top: Mode selector chips
         Spacer(modifier = Modifier.height(16.dp))
-        ModeChips(currentMode = state.mode, accentColor = accentColor)
+        ModeChips(
+            currentMode = state.mode,
+            accentColor = accentColor,
+            breakFirst = SettingsPrefs.loadBreakBeforeReview(ctx)
+        )
 
         Spacer(modifier = Modifier.height(24.dp))
 
@@ -274,7 +278,7 @@ fun MainScreen(viewModel: TimerViewModel = viewModel()) {
             Spacer(modifier = Modifier.height(24.dp))
 
             Text(
-                text = nextModeLabel(state.mode),
+                text = nextModeLabel(viewModel.nextMode(ctx)),
                 style = MaterialTheme.typography.caption,
                 color = MaterialTheme.colors.onBackground.copy(alpha = 0.5f)
             )
@@ -812,13 +816,13 @@ private fun FocusChecklistCard(
 }
 
 @Composable
-private fun ModeChips(currentMode: TimerMode, accentColor: Color) {
+private fun ModeChips(currentMode: TimerMode, accentColor: Color, breakFirst: Boolean) {
     Row(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        TimerMode.values().forEach { mode ->
+        timerModeOrder(breakFirst).forEach { mode ->
             val isSelected = mode == currentMode
             val chipBackground by animateColorAsState(
                 targetValue = if (isSelected) accentColor.copy(alpha = 0.15f)
@@ -865,10 +869,10 @@ private fun modeDisplayName(mode: TimerMode): String = when (mode) {
     TimerMode.BREAK -> "BREAK"
 }
 
-private fun nextModeLabel(mode: TimerMode): String = when (mode) {
-    TimerMode.FOCUS -> "Next: Review"
-    TimerMode.REVIEW -> "Next: Break"
-    TimerMode.BREAK -> "Next: Focus"
+private fun nextModeLabel(next: TimerMode): String = when (next) {
+    TimerMode.FOCUS -> "Next: Focus"
+    TimerMode.REVIEW -> "Next: Review"
+    TimerMode.BREAK -> "Next: Break"
 }
 
 private fun formatTime(ms: Long): String {

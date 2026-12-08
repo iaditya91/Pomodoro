@@ -60,6 +60,7 @@ class AutoBackupWorker(
             focusMinutes = f,
             reviewMinutes = r,
             breakMinutes = b,
+            breakBeforeReview = SettingsPrefs.loadBreakBeforeReview(ctx),
             theme = theme,
             checklistMode = checklistMode.name,
             focusChecklist = checklistItems.map { BackupChecklistItem(text = it) }

@@ -23,6 +23,33 @@ import java.util.Calendar
 
 enum class TimerMode { FOCUS, REVIEW, BREAK }
 
+/**
+ * The order the timer steps through after FOCUS: review then break (default), or
+ * break then review when [breakFirst] is set. Disabled steps are left out.
+ */
+fun timerModeOrder(
+    breakFirst: Boolean,
+    reviewEnabled: Boolean = true,
+    breakEnabled: Boolean = true
+): List<TimerMode> {
+    val review = TimerMode.REVIEW.takeIf { reviewEnabled }
+    val brk = TimerMode.BREAK.takeIf { breakEnabled }
+    return if (breakFirst) listOfNotNull(TimerMode.FOCUS, brk, review)
+    else listOfNotNull(TimerMode.FOCUS, review, brk)
+}
+
+/** The mode that follows [mode]; wraps back to FOCUS after the last step. */
+fun nextTimerMode(
+    mode: TimerMode,
+    breakFirst: Boolean,
+    reviewEnabled: Boolean = true,
+    breakEnabled: Boolean = true
+): TimerMode {
+    val order = timerModeOrder(breakFirst, reviewEnabled, breakEnabled)
+    val idx = order.indexOf(mode)
+    return if (idx < 0) TimerMode.FOCUS else order.getOrElse(idx + 1) { TimerMode.FOCUS }
+}
+
 data class Subtask(
     val id: Long = System.nanoTime(),
     val text: String = "",
@@ -702,6 +729,7 @@ class TimerViewModel(application: Application) : AndroidViewModel(application) {
             focusMinutes = f,
             reviewMinutes = r,
             breakMinutes = b,
+            breakBeforeReview = SettingsPrefs.loadBreakBeforeReview(ctx),
             theme = theme,
             checklistMode = checklistMode.name,
             focusChecklist = checklistItems.map { BackupChecklistItem(text = it) }
@@ -733,6 +761,7 @@ class TimerViewModel(application: Application) : AndroidViewModel(application) {
                 // Restore settings if present
                 payload.settings?.let { s ->
                     SettingsPrefs.savePrefs(ctx, s.focusMinutes, s.reviewMinutes, s.breakMinutes)
+                    SettingsPrefs.saveBreakBeforeReview(ctx, s.breakBeforeReview)
                     reloadDurations(ctx)
                     SettingsPrefs.saveFocusChecklistItems(ctx, s.focusChecklist.map { it.text })
                     try {
@@ -759,6 +788,17 @@ class TimerViewModel(application: Application) : AndroidViewModel(application) {
 
     fun startReview(ctx: Context) {
         reloadDurations(ctx)
+        enterReview()
+    }
+
+    fun startBreak(ctx: Context) {
+        reloadDurations(ctx)
+        enterBreak()
+    }
+
+    // enterReview/enterBreak use the durations currently in memory, so a routine's
+    // custom durations are not overwritten by the defaults.
+    private fun enterReview() {
         logFocusToJournal()
         cancelTickJob()
         val cur = _uiState.value ?: TimerUiState()
@@ -773,8 +813,10 @@ class TimerViewModel(application: Application) : AndroidViewModel(application) {
         startTicker(TimerMode.REVIEW)
     }
 
-    fun startBreak(ctx: Context) {
-        reloadDurations(ctx)
+    private fun enterBreak() {
+        // Break can directly follow focus (break-before-review order), so the focus
+        // session must be journaled here too; it is a no-op outside FOCUS mode.
+        logFocusToJournal()
         val cur = _uiState.value ?: TimerUiState()
         if (cur.mode == TimerMode.REVIEW) saveCurrentReview()
         cancelTickJob()
@@ -1050,7 +1092,7 @@ class TimerViewModel(application: Application) : AndroidViewModel(application) {
         })
     }
 
-    fun updateTodoTask(id: Long, name: String, description: String, subtasks: List<TodoSubtask>, scheduledDate: Long?, scheduledTime: Long?, isRepeatable: Boolean, priority: TaskPriority) {
+    fun updateTodoTask(id: Long, name: String, description: String, subtasks: List<TodoSubtask>, scheduledDate: Long?, scheduledTime: Long?, isRepeatable: Boolean, priority: TaskPriority, addPlanning: Boolean = false) {
         val existing = _todoTasks.value ?: return
         val today = Calendar.getInstance()
         val todayYear = today.get(Calendar.YEAR)
@@ -1062,7 +1104,7 @@ class TimerViewModel(application: Application) : AndroidViewModel(application) {
             set(Calendar.MILLISECOND, 0)
         }.timeInMillis
 
-        _todoTasks.postValue(existing.map {
+        _todoTasks.postValue(existing.flatMap {
             if (it.id == id) {
                 val isDateToday = scheduledDate != null && Calendar.getInstance().apply {
                     timeInMillis = scheduledDate
@@ -1073,7 +1115,7 @@ class TimerViewModel(application: Application) : AndroidViewModel(application) {
                 // Anchor a freshly-marked-repeatable task to today so it isn't reset on its own creation day.
                 val finalDate = if (isRepeatable && scheduledDate == null) todayDateOnly else scheduledDate
 
-                it.copy(
+                val updated = it.copy(
                     text = name.trim().ifBlank { it.text },
                     description = description,
                     subtasks = subtasks.filter { s -> s.text.isNotBlank() },
@@ -1083,7 +1125,20 @@ class TimerViewModel(application: Application) : AndroidViewModel(application) {
                     isRepeatable = isRepeatable,
                     priority = priority
                 )
-            } else it
+                if (addPlanning) {
+                    // Duplicate of the task, listed just before it since planning comes first.
+                    val base = System.nanoTime()
+                    val planning = updated.copy(
+                        id = base,
+                        text = "Plan for ${updated.text}",
+                        isDone = false,
+                        subtasks = updated.subtasks.mapIndexed { i, sub ->
+                            sub.copy(id = base + 1 + i, isDone = false)
+                        }
+                    )
+                    listOf(planning, updated)
+                } else listOf(updated)
+            } else listOf(it)
         })
     }
 
@@ -1155,64 +1210,6 @@ class TimerViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun advanceRoutine(ctx: Context) {
-        val routine = activeRoutine ?: return
-        val cur = _uiState.value ?: return
-
-        when (cur.mode) {
-            TimerMode.FOCUS -> {
-                logFocusToJournal()
-                if (routine.reviewEnabled) {
-                    if (!routine.useDefaultSettings) reviewMinutes = routine.reviewMinutes
-                    cancelTickJob()
-                    val millis = minutesToMillis(reviewMinutes)
-                    deadlineMillis = System.currentTimeMillis() + millis
-                    _uiState.postValue(cur.copy(
-                        mode = TimerMode.REVIEW,
-                        remainingMillis = millis,
-                        isRunning = true,
-                        reviewAnswers = ReviewAnswers()
-                    ))
-                    startTicker(TimerMode.REVIEW)
-                } else if (routine.breakEnabled) {
-                    if (!routine.useDefaultSettings) breakMinutes = routine.breakMinutes
-                    if (cur.mode == TimerMode.REVIEW) saveCurrentReview()
-                    cancelTickJob()
-                    val millis = minutesToMillis(breakMinutes)
-                    deadlineMillis = System.currentTimeMillis() + millis
-                    _uiState.postValue(cur.copy(
-                        mode = TimerMode.BREAK,
-                        remainingMillis = millis,
-                        isRunning = true
-                    ))
-                    startTicker(TimerMode.BREAK)
-                } else {
-                    startNextCycleOrFinish(ctx)
-                }
-            }
-            TimerMode.REVIEW -> {
-                saveCurrentReview()
-                if (routine.breakEnabled) {
-                    if (!routine.useDefaultSettings) breakMinutes = routine.breakMinutes
-                    cancelTickJob()
-                    val millis = minutesToMillis(breakMinutes)
-                    deadlineMillis = System.currentTimeMillis() + millis
-                    _uiState.postValue(cur.copy(
-                        mode = TimerMode.BREAK,
-                        remainingMillis = millis,
-                        isRunning = true
-                    ))
-                    startTicker(TimerMode.BREAK)
-                } else {
-                    startNextCycleOrFinish(ctx)
-                }
-            }
-            TimerMode.BREAK -> {
-                startNextCycleOrFinish(ctx)
-            }
-        }
-    }
-
     private fun startNextCycleOrFinish(ctx: Context) {
         val routine = activeRoutine ?: return
         cancelTickJob()
@@ -1253,16 +1250,44 @@ class TimerViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    /** The mode [advanceToNext] will move to, honouring the order setting and any active routine. */
+    fun nextMode(ctx: Context): TimerMode {
+        val mode = _uiState.value?.mode ?: TimerMode.FOCUS
+        val routine = activeRoutine
+        return nextTimerMode(
+            mode = mode,
+            breakFirst = SettingsPrefs.loadBreakBeforeReview(ctx),
+            reviewEnabled = routine?.reviewEnabled ?: true,
+            breakEnabled = routine?.breakEnabled ?: true
+        )
+    }
+
     fun advanceToNext(ctx: Context) {
-        if (activeRoutine != null) {
-            advanceRoutine(ctx)
+        val cur = _uiState.value ?: return
+        val routine = activeRoutine
+        val next = nextMode(ctx)
+        if (routine == null) {
+            when (next) {
+                TimerMode.REVIEW -> startReview(ctx)
+                TimerMode.BREAK -> startBreak(ctx)
+                TimerMode.FOCUS -> startFocus(ctx)
+            }
             return
         }
-        val cur = _uiState.value ?: return
-        when (cur.mode) {
-            TimerMode.FOCUS -> startReview(ctx)
-            TimerMode.REVIEW -> startBreak(ctx)
-            TimerMode.BREAK -> startFocus(ctx)
+        when (next) {
+            TimerMode.REVIEW -> {
+                if (!routine.useDefaultSettings) reviewMinutes = routine.reviewMinutes
+                enterReview()
+            }
+            TimerMode.BREAK -> {
+                if (!routine.useDefaultSettings) breakMinutes = routine.breakMinutes
+                enterBreak()
+            }
+            TimerMode.FOCUS -> {
+                logFocusToJournal()
+                if (cur.mode == TimerMode.REVIEW) saveCurrentReview()
+                startNextCycleOrFinish(ctx)
+            }
         }
     }
 
