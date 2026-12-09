@@ -7,7 +7,9 @@ import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import com.pomodoro.ui.CheckItemMode
+import com.pomodoro.ui.DailyGoal
 import com.pomodoro.ui.JournalEntry
+import com.pomodoro.ui.Mistake
 import com.pomodoro.ui.SettingsPrefs
 import com.pomodoro.ui.SavedReviewNote
 import com.pomodoro.ui.TodoTask
@@ -66,7 +68,18 @@ class AutoBackupWorker(
             focusChecklist = checklistItems.map { BackupChecklistItem(text = it) }
         )
 
-        val result = DriveBackupHelper.backup(ctx, notes, todos, journalEntries, settings)
+        val dailyGoals: List<DailyGoal> = try {
+            prefs.getString(KEY_DAILY_GOALS, null)?.let {
+                gson.fromJson<List<DailyGoal>>(it, object : TypeToken<List<DailyGoal>>() {}.type)
+            } ?: emptyList()
+        } catch (_: Exception) { emptyList() }
+        val mistakes: List<Mistake> = try {
+            prefs.getString(KEY_MISTAKES, null)?.let {
+                gson.fromJson<List<Mistake>>(it, object : TypeToken<List<Mistake>>() {}.type)
+            } ?: emptyList()
+        } catch (_: Exception) { emptyList() }
+
+        val result = DriveBackupHelper.backup(ctx, notes, todos, journalEntries, settings, dailyGoals, mistakes)
         return if (result.isSuccess) Result.success() else Result.retry()
     }
 
@@ -76,6 +89,8 @@ class AutoBackupWorker(
         private const val KEY_SAVED_NOTES = "saved_notes"
         private const val KEY_TODO_TASKS = "todo_tasks"
         private const val KEY_JOURNAL_ENTRIES = "journal_entries"
+        private const val KEY_DAILY_GOALS = "daily_goals"
+        private const val KEY_MISTAKES = "mistakes"
         private const val KEY_AUTO_BACKUP = "auto_backup_enabled"
 
         fun isEnabled(ctx: Context): Boolean {

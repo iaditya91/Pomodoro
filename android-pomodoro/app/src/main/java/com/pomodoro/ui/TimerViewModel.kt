@@ -100,6 +100,32 @@ data class JournalEntry(
     val sourceTaskId: Long? = null
 )
 
+/**
+ * A "1% better every day" goal. [day] is the local calendar day it belongs to,
+ * as "yyyy-MM-dd", so goals stay on their day regardless of time zone changes.
+ */
+data class DailyGoal(
+    val id: Long = System.nanoTime(),
+    val text: String = "",
+    val day: String = "",
+    val isDone: Boolean = false
+)
+
+/** A mistake noted down so it isn't repeated. */
+data class Mistake(
+    val id: Long = System.nanoTime(),
+    val text: String = "",
+    val timestamp: Long = System.currentTimeMillis()
+)
+
+/** Local calendar day key ("yyyy-MM-dd") for the given instant. */
+fun goalDayKey(millis: Long = System.currentTimeMillis()): String {
+    val c = Calendar.getInstance().apply { timeInMillis = millis }
+    return "%04d-%02d-%02d".format(
+        c.get(Calendar.YEAR), c.get(Calendar.MONTH) + 1, c.get(Calendar.DAY_OF_MONTH)
+    )
+}
+
 enum class TodoSection { TODAY, PLANNED, ARCHIVED }
 
 /**
@@ -214,6 +240,9 @@ private const val KEY_PENDING_DEADLINE = "pending_focus_deadline"
 // The calendar day (year * 1000 + day-of-year) the todo list was last rolled over on.
 private const val KEY_TODO_DAY = "todo_last_day"
 
+private const val KEY_DAILY_GOALS = "daily_goals"
+private const val KEY_MISTAKES = "mistakes"
+
 class TimerViewModel(application: Application) : AndroidViewModel(application) {
     private val _uiState = MutableLiveData(TimerUiState())
     val uiState: LiveData<TimerUiState> = _uiState
@@ -226,6 +255,12 @@ class TimerViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _journalEntries = MutableLiveData<List<JournalEntry>>(emptyList())
     val journalEntries: LiveData<List<JournalEntry>> = _journalEntries
+
+    private val _dailyGoals = MutableLiveData<List<DailyGoal>>(emptyList())
+    val dailyGoals: LiveData<List<DailyGoal>> = _dailyGoals
+
+    private val _mistakes = MutableLiveData<List<Mistake>>(emptyList())
+    val mistakes: LiveData<List<Mistake>> = _mistakes
 
     // Id of the journal entry created for the focus session currently in progress,
     // so its improvements can be attached once the review is saved.
@@ -278,6 +313,8 @@ class TimerViewModel(application: Application) : AndroidViewModel(application) {
         promoteScheduledTasks()
         _savedNotes.observeForever { persistNotes(it) }
         _journalEntries.observeForever { persistJournal(it) }
+        _dailyGoals.observeForever { prefs.edit().putString(KEY_DAILY_GOALS, gson.toJson(it)).apply() }
+        _mistakes.observeForever { prefs.edit().putString(KEY_MISTAKES, gson.toJson(it)).apply() }
         _todoTasks.observeForever {
             persistTodos(it)
             // Keep the reminder alarms in step with every add / edit / delete / tick-off.
@@ -326,6 +363,18 @@ class TimerViewModel(application: Application) : AndroidViewModel(application) {
             try {
                 val type = object : TypeToken<List<TodoTask>>() {}.type
                 _todoTasks.value = gson.fromJson(json, type)
+            } catch (_: Exception) {}
+        }
+        prefs.getString(KEY_DAILY_GOALS, null)?.let { json ->
+            try {
+                val type = object : TypeToken<List<DailyGoal>>() {}.type
+                _dailyGoals.value = gson.fromJson(json, type)
+            } catch (_: Exception) {}
+        }
+        prefs.getString(KEY_MISTAKES, null)?.let { json ->
+            try {
+                val type = object : TypeToken<List<Mistake>>() {}.type
+                _mistakes.value = gson.fromJson(json, type)
             } catch (_: Exception) {}
         }
         prefs.getString("routines", null)?.let { json ->
@@ -732,6 +781,36 @@ class TimerViewModel(application: Application) : AndroidViewModel(application) {
         _journalEntries.postValue(existing.filter { it.id != id })
     }
 
+    // --- 1% better daily goals ---
+
+    fun addDailyGoal(day: String, text: String) {
+        val t = text.trim()
+        if (t.isEmpty()) return
+        _dailyGoals.value = (_dailyGoals.value ?: emptyList()) + DailyGoal(text = t, day = day)
+    }
+
+    fun toggleDailyGoal(id: Long) {
+        _dailyGoals.value = (_dailyGoals.value ?: emptyList()).map {
+            if (it.id == id) it.copy(isDone = !it.isDone) else it
+        }
+    }
+
+    fun deleteDailyGoal(id: Long) {
+        _dailyGoals.value = (_dailyGoals.value ?: emptyList()).filter { it.id != id }
+    }
+
+    // --- Mistakes ---
+
+    fun addMistake(text: String) {
+        val t = text.trim()
+        if (t.isEmpty()) return
+        _mistakes.value = listOf(Mistake(text = t)) + (_mistakes.value ?: emptyList())
+    }
+
+    fun deleteMistake(id: Long) {
+        _mistakes.value = (_mistakes.value ?: emptyList()).filter { it.id != id }
+    }
+
     // --- Backup / Restore ---
 
     enum class BackupStatus { IDLE, LOADING, SUCCESS, ERROR }
@@ -762,7 +841,11 @@ class TimerViewModel(application: Application) : AndroidViewModel(application) {
         )
         _backupStatus.postValue(BackupStatus.LOADING)
         viewModelScope.launch {
-            val result = DriveBackupHelper.backup(ctx, notes, todos, journal, settings)
+            val result = DriveBackupHelper.backup(
+                ctx, notes, todos, journal, settings,
+                dailyGoals = _dailyGoals.value ?: emptyList(),
+                mistakes = _mistakes.value ?: emptyList()
+            )
             if (result.isSuccess) {
                 _backupStatus.postValue(BackupStatus.SUCCESS)
                 _backupMessage.postValue("Backed up ${notes.size} note(s), ${todos.size} task(s), ${journal.size} journal entr(ies), settings")
@@ -784,6 +867,9 @@ class TimerViewModel(application: Application) : AndroidViewModel(application) {
                 if (payload.journalEntries.isNotEmpty()) {
                     _journalEntries.postValue(payload.journalEntries)
                 }
+                // Older backups predate these fields; Gson leaves them null then.
+                payload.dailyGoals?.let { _dailyGoals.postValue(it) }
+                payload.mistakes?.let { _mistakes.postValue(it) }
                 // Restore settings if present
                 payload.settings?.let { s ->
                     SettingsPrefs.savePrefs(ctx, s.focusMinutes, s.reviewMinutes, s.breakMinutes)
