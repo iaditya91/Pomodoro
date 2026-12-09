@@ -37,6 +37,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Archive
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.CheckBox
+import androidx.compose.material.icons.filled.CheckBoxOutlineBlank
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Flag
 import androidx.compose.material.icons.filled.KeyboardArrowDown
@@ -83,6 +85,10 @@ import android.provider.Settings
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.compose.runtime.snapshotFlow
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
 import com.pomodoro.TaskReminderScheduler
 import java.text.SimpleDateFormat
 import java.util.Calendar
@@ -285,6 +291,7 @@ fun TodoScreen(
                 onAddAtSlot = { text, slotMillis -> viewModel.addTodoTaskAtSlot(text, slotMillis) },
                 onAssignToSlot = { id, slotMillis -> viewModel.assignTodoToSlot(id, slotMillis) },
                 onUnschedule = { id -> viewModel.unscheduleTodoTime(id) },
+                onToggleDone = { id -> viewModel.toggleTodoDone(id) },
                 onEditTask = { task -> editingTask = task },
                 onPlayTask = { task ->
                     viewModel.startFocusWithTask(ctx, task.text, task.subtasks, task.focusMinutes)
@@ -425,8 +432,8 @@ fun TodoScreen(
             task = task,
             isToday = task.section == TodoSection.TODAY,
             onDismiss = { editingTask = null },
-            onSave = { name, desc, subtasks, date, time, endTime, isRepeatable, priority, addPlanning, focusMinutes ->
-                viewModel.updateTodoTask(task.id, name, desc, subtasks, date, time, isRepeatable, priority, addPlanning, focusMinutes, endTime)
+            onSave = { name, desc, subtasks, date, time, endTime, isRepeatable, priority, addPlanning, focusMinutes, isDone ->
+                viewModel.updateTodoTask(task.id, name, desc, subtasks, date, time, isRepeatable, priority, addPlanning, focusMinutes, endTime, isDone)
                 editingTask = null
             },
             onMovePlanned = if (task.section == TodoSection.TODAY) {
@@ -447,6 +454,7 @@ fun TodoScreen(
                 viewModel.assignTodoToSlot(id, slotMillis)
             },
             onUnschedule = { id -> viewModel.unscheduleTodoTime(id) },
+            onToggleDone = { id -> viewModel.toggleTodoDone(id) },
             onEditTask = { task -> editingTask = task },
             onPlayTask = { task ->
                 showTimebox = false
@@ -1033,7 +1041,7 @@ private fun TaskDetailDialog(
     task: TodoTask,
     isToday: Boolean,
     onDismiss: () -> Unit,
-    onSave: (name: String, description: String, subtasks: List<TodoSubtask>, date: Long?, time: Long?, endTime: Long?, isRepeatable: Boolean, priority: TaskPriority, addPlanning: Boolean, focusMinutes: Int?) -> Unit,
+    onSave: (name: String, description: String, subtasks: List<TodoSubtask>, date: Long?, time: Long?, endTime: Long?, isRepeatable: Boolean, priority: TaskPriority, addPlanning: Boolean, focusMinutes: Int?, isDone: Boolean) -> Unit,
     onMovePlanned: (() -> Unit)? = null,
     onMoveArchive: (() -> Unit)? = null
 ) {
@@ -1049,6 +1057,7 @@ private fun TaskDetailDialog(
     var isRepeatable by remember { mutableStateOf(task.isRepeatable) }
     var priority by remember { mutableStateOf(task.priority) }
     var addPlanning by remember { mutableStateOf(false) }
+    var isDone by remember { mutableStateOf(task.isDone) }
     // Blank means "use the default focus time from Settings".
     var focusMinutesText by remember { mutableStateOf(task.focusMinutes?.toString() ?: "") }
     val defaultFocusMinutes = remember { SettingsPrefs.loadPrefs(ctx).first }
@@ -1129,6 +1138,29 @@ private fun TaskDetailDialog(
                         capitalization = KeyboardCapitalization.Sentences
                     )
                 )
+
+                // Mark as done: applied on save.
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable { isDone = !isDone },
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Checkbox(
+                        checked = isDone,
+                        onCheckedChange = { isDone = it },
+                        colors = CheckboxDefaults.colors(
+                            checkedColor = MaterialTheme.colors.primary,
+                            uncheckedColor = MaterialTheme.colors.onSurface.copy(alpha = 0.5f)
+                        )
+                    )
+                    Text(
+                        text = "Mark as done",
+                        style = MaterialTheme.typography.body2,
+                        color = MaterialTheme.colors.onSurface
+                    )
+                }
 
                 // Add planning: on save, also creates a duplicate "Plan for <task>" task.
                 Row(
@@ -1672,7 +1704,7 @@ private fun TaskDetailDialog(
                         color = MaterialTheme.colors.primary,
                         modifier = Modifier
                             .clickable {
-                                onSave(taskName, description, subtasks, selectedDate, selectedTime, selectedEndTime, isRepeatable, priority, addPlanning, focusMinutesText.toIntOrNull())
+                                onSave(taskName, description, subtasks, selectedDate, selectedTime, selectedEndTime, isRepeatable, priority, addPlanning, focusMinutesText.toIntOrNull(), isDone)
                                 onDismiss()
                             }
                             .background(
@@ -1694,6 +1726,7 @@ private fun TimeboxDialog(
     onAddAtSlot: (text: String, slotMillis: Long) -> Unit,
     onAssignToSlot: (taskId: Long, slotMillis: Long) -> Unit,
     onUnschedule: (taskId: Long) -> Unit,
+    onToggleDone: (taskId: Long) -> Unit,
     onEditTask: (TodoTask) -> Unit,
     onPlayTask: (TodoTask) -> Unit
 ) {
@@ -1712,6 +1745,7 @@ private fun TimeboxDialog(
                 onAddAtSlot = onAddAtSlot,
                 onAssignToSlot = onAssignToSlot,
                 onUnschedule = onUnschedule,
+                onToggleDone = onToggleDone,
                 onEditTask = { task ->
                     onEditTask(task)
                     onDismiss()
@@ -1729,6 +1763,7 @@ private fun InlineTimebox(
     onAddAtSlot: (text: String, slotMillis: Long) -> Unit,
     onAssignToSlot: (taskId: Long, slotMillis: Long) -> Unit,
     onUnschedule: (taskId: Long) -> Unit,
+    onToggleDone: (taskId: Long) -> Unit,
     onEditTask: (TodoTask) -> Unit,
     onPlayTask: (TodoTask) -> Unit
 ) {
@@ -1744,6 +1779,7 @@ private fun InlineTimebox(
             onAddAtSlot = onAddAtSlot,
             onAssignToSlot = onAssignToSlot,
             onUnschedule = onUnschedule,
+            onToggleDone = onToggleDone,
             onEditTask = onEditTask,
             onPlayTask = onPlayTask,
             // The screen itself scrolls, so the hour list needs a fixed height.
@@ -1763,6 +1799,7 @@ private fun TimeboxContent(
     onAddAtSlot: (text: String, slotMillis: Long) -> Unit,
     onAssignToSlot: (taskId: Long, slotMillis: Long) -> Unit,
     onUnschedule: (taskId: Long) -> Unit,
+    onToggleDone: (taskId: Long) -> Unit,
     onEditTask: (TodoTask) -> Unit,
     onPlayTask: (TodoTask) -> Unit,
     hoursModifier: Modifier = Modifier
@@ -1770,15 +1807,16 @@ private fun TimeboxContent(
     val hourLabelFormat = SimpleDateFormat("h:mm a", Locale.getDefault())
     val dateFormat = SimpleDateFormat("EEE, MMM d", Locale.getDefault())
 
-    val todayStart = remember {
-        Calendar.getInstance().apply {
-            set(Calendar.HOUR_OF_DAY, 0)
-            set(Calendar.MINUTE, 0)
-            set(Calendar.SECOND, 0)
-            set(Calendar.MILLISECOND, 0)
-        }.timeInMillis
-    }
+    fun startOfToday(): Long = Calendar.getInstance().apply {
+        set(Calendar.HOUR_OF_DAY, 0)
+        set(Calendar.MINUTE, 0)
+        set(Calendar.SECOND, 0)
+        set(Calendar.MILLISECOND, 0)
+    }.timeInMillis
+    // Refreshed on every resume, so it stays correct past midnight.
+    var todayStart by remember { mutableStateOf(startOfToday()) }
     // The day being timeboxed: today by default, or any later day the user picks.
+    // Reset to today whenever the screen resumes (see the lifecycle observer below).
     var selectedDayStart by rememberSaveable { mutableStateOf(todayStart) }
     val isSelectedToday = selectedDayStart == todayStart
     val context = LocalContext.current
@@ -1941,17 +1979,36 @@ private fun TimeboxContent(
         Spacer(modifier = Modifier.height(12.dp))
 
         // Open on the current hour rather than 12:00 AM. Rows differ in height
-        // (hours with tasks are taller), so the row's real offset is measured
-        // and the list jumps there once; after that the user scrolls freely.
+        // (hours with tasks are taller), so the row's real offset is measured.
+        // Every time the screen resumes (switching back to the Todo tab, returning
+        // to the app) the day resets to today and the list jumps to the current
+        // hour; it also jumps when today is re-selected. In
+        // between the user scrolls freely.
         val timeboxScroll = rememberScrollState()
         var currentHourOffset by remember { mutableStateOf<Int?>(null) }
-        var didAutoScroll by remember { mutableStateOf(false) }
-        LaunchedEffect(currentHourOffset) {
-            val offset = currentHourOffset ?: return@LaunchedEffect
-            if (!didAutoScroll) {
-                timeboxScroll.scrollTo(offset)
-                didAutoScroll = true
+        var scrollRequest by remember { mutableStateOf(0) }
+        val lifecycleOwner = LocalLifecycleOwner.current
+        DisposableEffect(lifecycleOwner) {
+            val observer = LifecycleEventObserver { _, event ->
+                if (event == Lifecycle.Event.ON_RESUME) {
+                    todayStart = startOfToday()
+                    selectedDayStart = todayStart
+                    scrollRequest++
+                }
             }
+            lifecycleOwner.lifecycle.addObserver(observer)
+            onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+        }
+        LaunchedEffect(scrollRequest, isSelectedToday) {
+            if (scrollRequest == 0 || !isSelectedToday) return@LaunchedEffect
+            // Wait until the current hour row is placed and the list has been
+            // measured, so the scroll isn't clamped away mid-transition.
+            val offset = snapshotFlow {
+                currentHourOffset?.takeIf {
+                    timeboxScroll.maxValue in 1 until Int.MAX_VALUE
+                }
+            }.filterNotNull().first()
+            timeboxScroll.scrollTo(offset)
         }
 
         Column(
@@ -2027,24 +2084,25 @@ private fun TimeboxContent(
                                             RoundedCornerShape(10.dp)
                                         )
                                         .padding(
-                                            start = if (task.isDone) 12.dp else 2.dp,
+                                            start = 2.dp,
                                             top = 4.dp,
                                             bottom = 4.dp
                                         ),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    if (!task.isDone) {
-                                        IconButton(
-                                            onClick = { onPlayTask(task) },
-                                            modifier = Modifier.size(32.dp)
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Default.PlayArrow,
-                                                contentDescription = "Start focus session",
-                                                tint = MaterialTheme.colors.primary,
-                                                modifier = Modifier.size(20.dp)
-                                            )
-                                        }
+                                    IconButton(
+                                        onClick = { onToggleDone(task.id) },
+                                        modifier = Modifier.size(32.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = if (task.isDone) Icons.Default.CheckBox else Icons.Default.CheckBoxOutlineBlank,
+                                            contentDescription = if (task.isDone) "Mark as not done" else "Mark as done",
+                                            tint = if (task.isDone)
+                                                MaterialTheme.colors.primary
+                                            else
+                                                MaterialTheme.colors.onSurface.copy(alpha = 0.5f),
+                                            modifier = Modifier.size(18.dp)
+                                        )
                                     }
                                     Row(
                                         modifier = Modifier
@@ -2071,6 +2129,19 @@ private fun TimeboxContent(
                                             style = MaterialTheme.typography.caption,
                                             color = MaterialTheme.colors.primary
                                         )
+                                    }
+                                    if (!task.isDone) {
+                                        IconButton(
+                                            onClick = { onPlayTask(task) },
+                                            modifier = Modifier.size(32.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.PlayArrow,
+                                                contentDescription = "Start focus session",
+                                                tint = MaterialTheme.colors.primary,
+                                                modifier = Modifier.size(20.dp)
+                                            )
+                                        }
                                     }
                                     IconButton(
                                         onClick = { onUnschedule(task.id) },

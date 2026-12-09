@@ -1130,8 +1130,9 @@ class TimerViewModel(application: Application) : AndroidViewModel(application) {
         })
     }
 
-    fun updateTodoTask(id: Long, name: String, description: String, subtasks: List<TodoSubtask>, scheduledDate: Long?, scheduledTime: Long?, isRepeatable: Boolean, priority: TaskPriority, addPlanning: Boolean = false, focusMinutes: Int? = null, endTime: Long? = null) {
+    fun updateTodoTask(id: Long, name: String, description: String, subtasks: List<TodoSubtask>, scheduledDate: Long?, scheduledTime: Long?, isRepeatable: Boolean, priority: TaskPriority, addPlanning: Boolean = false, focusMinutes: Int? = null, endTime: Long? = null, isDone: Boolean? = null) {
         val existing = _todoTasks.value ?: return
+        var doneChange: Pair<TodoTask, Boolean>? = null
         val today = Calendar.getInstance()
         val todayYear = today.get(Calendar.YEAR)
         val todayDay = today.get(Calendar.DAY_OF_YEAR)
@@ -1167,7 +1168,11 @@ class TimerViewModel(application: Application) : AndroidViewModel(application) {
                     endTime = endTime?.takeIf { e ->
                         scheduledTime != null && minuteOfDay(e) > minuteOfDay(scheduledTime)
                     }
-                )
+                ).let { u ->
+                    if (isDone == null || isDone == it.isDone) u
+                    else u.copy(isDone = isDone, completedAt = if (isDone) System.currentTimeMillis() else null)
+                        .also { d -> doneChange = d to isDone }
+                }
                 if (addPlanning) {
                     // Duplicate of the task, listed just before it since planning comes first.
                     val base = System.nanoTime()
@@ -1183,6 +1188,7 @@ class TimerViewModel(application: Application) : AndroidViewModel(application) {
                 } else listOf(updated)
             } else listOf(it)
         })
+        doneChange?.let { (t, done) -> syncTaskCompletionToJournal(t, done) }
     }
 
     fun toggleTodoSubtask(taskId: Long, subtaskId: Long) {
