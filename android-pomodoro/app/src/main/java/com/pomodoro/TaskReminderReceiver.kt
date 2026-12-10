@@ -26,7 +26,8 @@ class TaskReminderReceiver : BroadcastReceiver() {
         val description = task?.description
             ?: intent.getStringExtra(TaskReminderScheduler.EXTRA_TASK_DESCRIPTION).orEmpty()
 
-        val alreadyHandled = task == null || task.isDone
+        val alreadyHandled = task == null ||
+            TaskReminderScheduler.isDoneOn(task, System.currentTimeMillis())
         if (!alreadyHandled && title.isNotBlank()) {
             NotificationHelper.notifyTaskReminder(context, taskId, title, description)
         }

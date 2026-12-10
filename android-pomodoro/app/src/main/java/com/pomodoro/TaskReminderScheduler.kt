@@ -10,6 +10,7 @@ import com.google.gson.Gson
 import com.google.gson.reflect.TypeToken
 import com.pomodoro.ui.TodoSection
 import com.pomodoro.ui.TodoTask
+import com.pomodoro.ui.dayStartOf
 import java.util.Calendar
 
 /**
@@ -91,17 +92,24 @@ object TaskReminderScheduler {
 
         if (task.isRepeatable) {
             val next = Calendar.getInstance().apply {
-                timeInMillis = now
+                // Start from the task's own date when it is still ahead (e.g. a weekday
+                // task waiting over the weekend), otherwise from today.
+                timeInMillis = maxOf(now, task.scheduledDate ?: now)
                 set(Calendar.HOUR_OF_DAY, hour)
                 set(Calendar.MINUTE, minute)
                 set(Calendar.SECOND, 0)
                 set(Calendar.MILLISECOND, 0)
             }
-            // Today's slot is gone, or was already ticked off — aim at tomorrow's.
-            if (next.timeInMillis <= now + LEEWAY_MILLIS || task.isDone) {
+            // Walk forward to the first slot that is still ahead, falls on a day the
+            // task repeats on, and isn't an occurrence that was already ticked off.
+            repeat(8) {
+                if (next.timeInMillis > now + LEEWAY_MILLIS &&
+                    task.repeatsOn(next.timeInMillis) &&
+                    !isDoneOn(task, next.timeInMillis)
+                ) return next.timeInMillis
                 next.add(Calendar.DAY_OF_YEAR, 1)
             }
-            return next.timeInMillis
+            return null
         }
 
         if (task.isDone) return null
@@ -118,6 +126,18 @@ object TaskReminderScheduler {
         }.timeInMillis
 
         return if (at > now + LEEWAY_MILLIS) at else null
+    }
+
+    /**
+     * Whether [task] counts as done on the day containing [dayMillis]. A repeating
+     * task is only done for the occurrence it was ticked on; the app resets it the
+     * next time it opens, but an alarm may fire before that.
+     */
+    fun isDoneOn(task: TodoTask, dayMillis: Long): Boolean {
+        if (!task.isDone) return false
+        if (!task.isRepeatable) return true
+        val date = task.scheduledDate ?: return true
+        return dayStartOf(date) == dayStartOf(dayMillis)
     }
 
     /** True when the OS lets us fire alarms at the exact minute the user asked for. */

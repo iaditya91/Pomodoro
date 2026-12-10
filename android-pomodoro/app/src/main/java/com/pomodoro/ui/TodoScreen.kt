@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
@@ -432,8 +433,8 @@ fun TodoScreen(
             task = task,
             isToday = task.section == TodoSection.TODAY,
             onDismiss = { editingTask = null },
-            onSave = { name, desc, subtasks, date, time, endTime, isRepeatable, priority, addPlanning, focusMinutes, isDone ->
-                viewModel.updateTodoTask(task.id, name, desc, subtasks, date, time, isRepeatable, priority, addPlanning, focusMinutes, endTime, isDone)
+            onSave = { name, desc, subtasks, date, time, endTime, isRepeatable, repeatDays, priority, addPlanning, focusMinutes, isDone ->
+                viewModel.updateTodoTask(task.id, name, desc, subtasks, date, time, isRepeatable, priority, addPlanning, focusMinutes, endTime, isDone, repeatDays)
                 editingTask = null
             },
             onMovePlanned = if (task.section == TodoSection.TODAY) {
@@ -806,13 +807,13 @@ private fun TodayTaskCard(
                             }
                             Icon(
                                 imageVector = Icons.Default.Refresh,
-                                contentDescription = "Repeats daily",
+                                contentDescription = "Repeats",
                                 tint = MaterialTheme.colors.primary.copy(alpha = 0.8f),
                                 modifier = Modifier.size(12.dp)
                             )
                             Spacer(modifier = Modifier.width(4.dp))
                             Text(
-                                text = "Daily",
+                                text = RepeatDays.label(task.repeatDays),
                                 style = MaterialTheme.typography.caption,
                                 color = MaterialTheme.colors.primary.copy(alpha = 0.8f)
                             )
@@ -954,13 +955,13 @@ private fun PlannedTaskCard(
                             }
                             Icon(
                                 imageVector = Icons.Default.Refresh,
-                                contentDescription = "Repeats daily",
+                                contentDescription = "Repeats",
                                 tint = MaterialTheme.colors.primary.copy(alpha = 0.8f),
                                 modifier = Modifier.size(12.dp)
                             )
                             Spacer(modifier = Modifier.width(4.dp))
                             Text(
-                                text = "Daily",
+                                text = RepeatDays.label(task.repeatDays),
                                 style = MaterialTheme.typography.caption,
                                 color = MaterialTheme.colors.primary.copy(alpha = 0.8f)
                             )
@@ -1041,7 +1042,7 @@ private fun TaskDetailDialog(
     task: TodoTask,
     isToday: Boolean,
     onDismiss: () -> Unit,
-    onSave: (name: String, description: String, subtasks: List<TodoSubtask>, date: Long?, time: Long?, endTime: Long?, isRepeatable: Boolean, priority: TaskPriority, addPlanning: Boolean, focusMinutes: Int?, isDone: Boolean) -> Unit,
+    onSave: (name: String, description: String, subtasks: List<TodoSubtask>, date: Long?, time: Long?, endTime: Long?, isRepeatable: Boolean, repeatDays: List<Int>?, priority: TaskPriority, addPlanning: Boolean, focusMinutes: Int?, isDone: Boolean) -> Unit,
     onMovePlanned: (() -> Unit)? = null,
     onMoveArchive: (() -> Unit)? = null
 ) {
@@ -1055,6 +1056,9 @@ private fun TaskDetailDialog(
     // Optional; only kept while it is later in the day than the start time.
     var selectedEndTime by remember { mutableStateOf(task.endTime.takeIf { task.endMinuteOfDay != null }) }
     var isRepeatable by remember { mutableStateOf(task.isRepeatable) }
+    var repeatDays by remember { mutableStateOf(task.repeatDays) }
+    // Turning repeat on (or tapping "Change") asks for the frequency, and a time if none is set.
+    var showRepeatSetup by remember { mutableStateOf(false) }
     var priority by remember { mutableStateOf(task.priority) }
     var addPlanning by remember { mutableStateOf(false) }
     var isDone by remember { mutableStateOf(task.isDone) }
@@ -1294,13 +1298,16 @@ private fun TaskDetailDialog(
                                 MaterialTheme.colors.background,
                             RoundedCornerShape(12.dp)
                         )
-                        .clickable { isRepeatable = !isRepeatable }
+                        .clickable {
+                            // Off -> ask how often (and when); on -> switch it off again.
+                            if (isRepeatable) isRepeatable = false else showRepeatSetup = true
+                        }
                         .padding(horizontal = 16.dp, vertical = 12.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Icon(
                         imageVector = Icons.Default.Refresh,
-                        contentDescription = "Repeat daily",
+                        contentDescription = "Repeat",
                         tint = if (isRepeatable)
                             MaterialTheme.colors.primary
                         else
@@ -1310,7 +1317,7 @@ private fun TaskDetailDialog(
                     Spacer(modifier = Modifier.width(12.dp))
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "Repeat daily",
+                            text = if (isRepeatable) "Repeat · ${RepeatDays.label(repeatDays)}" else "Repeat",
                             style = MaterialTheme.typography.body1,
                             fontWeight = FontWeight.Medium,
                             color = if (isRepeatable)
@@ -1320,12 +1327,25 @@ private fun TaskDetailDialog(
                         )
                         Text(
                             text = if (isRepeatable)
-                                "Resets each day, time stays the same"
+                                "Resets on each repeat day, time stays the same"
                             else
-                                "Tap to repeat every day",
+                                "Tap to choose how often it repeats",
                             style = MaterialTheme.typography.caption,
                             color = MaterialTheme.colors.onSurface.copy(alpha = 0.5f)
                         )
+                    }
+                    if (isRepeatable) {
+                        Text(
+                            text = "Change",
+                            style = MaterialTheme.typography.caption,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colors.primary,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable { showRepeatSetup = true }
+                                .padding(horizontal = 8.dp, vertical = 4.dp)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
                     }
                     Text(
                         text = if (isRepeatable) "ON" else "OFF",
@@ -1704,8 +1724,230 @@ private fun TaskDetailDialog(
                         color = MaterialTheme.colors.primary,
                         modifier = Modifier
                             .clickable {
-                                onSave(taskName, description, subtasks, selectedDate, selectedTime, selectedEndTime, isRepeatable, priority, addPlanning, focusMinutesText.toIntOrNull(), isDone)
+                                onSave(taskName, description, subtasks, selectedDate, selectedTime, selectedEndTime, isRepeatable, if (isRepeatable) repeatDays else null, priority, addPlanning, focusMinutesText.toIntOrNull(), isDone)
                                 onDismiss()
+                            }
+                            .background(
+                                MaterialTheme.colors.primary.copy(alpha = 0.1f),
+                                RoundedCornerShape(10.dp)
+                            )
+                            .padding(horizontal = 20.dp, vertical = 10.dp)
+                    )
+                }
+            }
+        }
+    }
+
+    if (showRepeatSetup) {
+        RepeatSetupDialog(
+            initialDays = if (isRepeatable) repeatDays else RepeatDays.EVERY_DAY,
+            // The time question is skipped when the task already has a time.
+            needsTime = selectedTime == null,
+            onDismiss = { showRepeatSetup = false },
+            onConfirm = { days, time ->
+                repeatDays = days
+                if (time != null) selectedTime = time
+                isRepeatable = true
+                showRepeatSetup = false
+            }
+        )
+    }
+}
+
+/**
+ * Asked when a task is set to repeat: how often (every day, weekdays, weekends
+ * or picked days) and, if the task has no time yet, at what time.
+ */
+@Composable
+private fun RepeatSetupDialog(
+    initialDays: List<Int>?,
+    needsTime: Boolean,
+    onDismiss: () -> Unit,
+    onConfirm: (days: List<Int>?, time: Long?) -> Unit
+) {
+    val ctx = LocalContext.current
+    val timeFormat = SimpleDateFormat("h:mm a", Locale.getDefault())
+    // Every day is kept as the full set here and saved as null.
+    var days by remember { mutableStateOf(initialDays?.takeIf { it.isNotEmpty() }?.toSet() ?: RepeatDays.ORDER.toSet()) }
+    var pickedTime by remember { mutableStateOf<Long?>(null) }
+    val canSave = days.isNotEmpty() && (!needsTime || pickedTime != null)
+
+    fun pickTime() {
+        val cal = Calendar.getInstance().apply { pickedTime?.let { timeInMillis = it } }
+        TimePickerDialog(
+            ctx,
+            { _, h, m ->
+                pickedTime = Calendar.getInstance().apply {
+                    set(Calendar.HOUR_OF_DAY, h)
+                    set(Calendar.MINUTE, m)
+                    set(Calendar.SECOND, 0)
+                    set(Calendar.MILLISECOND, 0)
+                }.timeInMillis
+            },
+            cal.get(Calendar.HOUR_OF_DAY),
+            cal.get(Calendar.MINUTE),
+            false
+        ).show()
+    }
+
+    Dialog(onDismissRequest = onDismiss) {
+        Card(
+            shape = RoundedCornerShape(20.dp),
+            backgroundColor = MaterialTheme.colors.surface,
+            elevation = 8.dp,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(modifier = Modifier.padding(20.dp)) {
+                Text(
+                    text = "Repeat task",
+                    style = MaterialTheme.typography.subtitle1,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colors.onSurface
+                )
+                Spacer(modifier = Modifier.height(12.dp))
+
+                if (needsTime) {
+                    Text(
+                        text = "At what time?",
+                        style = MaterialTheme.typography.caption,
+                        fontWeight = FontWeight.Medium,
+                        color = MaterialTheme.colors.onSurface.copy(alpha = 0.6f)
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(MaterialTheme.colors.background)
+                            .clickable { pickTime() }
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Schedule,
+                            contentDescription = null,
+                            tint = MaterialTheme.colors.primary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Text(
+                            text = pickedTime?.let { timeFormat.format(Date(it)) } ?: "Pick a time",
+                            style = MaterialTheme.typography.body2,
+                            color = if (pickedTime != null)
+                                MaterialTheme.colors.onSurface
+                            else
+                                MaterialTheme.colors.onSurface.copy(alpha = 0.5f)
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(16.dp))
+                }
+
+                Text(
+                    text = "How often?",
+                    style = MaterialTheme.typography.caption,
+                    fontWeight = FontWeight.Medium,
+                    color = MaterialTheme.colors.onSurface.copy(alpha = 0.6f)
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                val presets = listOf(
+                    "Every day" to RepeatDays.ORDER.toSet(),
+                    "Weekdays" to RepeatDays.WEEKDAYS.toSet(),
+                    "Weekends" to RepeatDays.WEEKENDS.toSet()
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    presets.forEach { (label, preset) ->
+                        val selected = days == preset
+                        Text(
+                            text = label,
+                            style = MaterialTheme.typography.body2,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+                            color = if (selected) MaterialTheme.colors.primary else MaterialTheme.colors.onSurface,
+                            maxLines = 1,
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(
+                                    if (selected) MaterialTheme.colors.primary.copy(alpha = 0.15f)
+                                    else MaterialTheme.colors.background
+                                )
+                                .clickable { days = preset }
+                                .padding(vertical = 10.dp)
+                                .wrapContentWidth(Alignment.CenterHorizontally)
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.height(12.dp))
+                Text(
+                    text = "Or pick days",
+                    style = MaterialTheme.typography.caption,
+                    color = MaterialTheme.colors.onSurface.copy(alpha = 0.5f)
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    RepeatDays.ORDER.forEach { day ->
+                        val selected = day in days
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(36.dp)
+                                .clip(RoundedCornerShape(18.dp))
+                                .background(
+                                    if (selected) MaterialTheme.colors.primary
+                                    else MaterialTheme.colors.background
+                                )
+                                .clickable { days = if (selected) days - day else days + day },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = RepeatDays.SHORT_NAMES.getValue(day).take(2),
+                                style = MaterialTheme.typography.caption,
+                                fontWeight = FontWeight.Bold,
+                                color = if (selected) MaterialTheme.colors.onPrimary else MaterialTheme.colors.onSurface
+                            )
+                        }
+                    }
+                }
+                Spacer(modifier = Modifier.height(8.dp))
+                Text(
+                    text = when {
+                        days.isEmpty() -> "Pick at least one day"
+                        needsTime && pickedTime == null -> "Pick a time so it shows in the timebox"
+                        else -> "Repeats: ${RepeatDays.label(days.toList())}"
+                    },
+                    style = MaterialTheme.typography.caption,
+                    color = MaterialTheme.colors.onSurface.copy(alpha = 0.5f)
+                )
+
+                Spacer(modifier = Modifier.height(16.dp))
+                Row(modifier = Modifier.fillMaxWidth()) {
+                    Text(
+                        text = "Cancel",
+                        style = MaterialTheme.typography.button,
+                        color = MaterialTheme.colors.onSurface.copy(alpha = 0.6f),
+                        modifier = Modifier
+                            .clickable { onDismiss() }
+                            .padding(horizontal = 16.dp, vertical = 10.dp)
+                    )
+                    Spacer(modifier = Modifier.weight(1f))
+                    Text(
+                        text = "Set repeat",
+                        style = MaterialTheme.typography.button,
+                        fontWeight = FontWeight.Bold,
+                        color = if (canSave)
+                            MaterialTheme.colors.primary
+                        else
+                            MaterialTheme.colors.primary.copy(alpha = 0.4f),
+                        modifier = Modifier
+                            .clickable(enabled = canSave) {
+                                val saved = if (days.size == 7) RepeatDays.EVERY_DAY
+                                    else RepeatDays.ORDER.filter { it in days }
+                                onConfirm(saved, pickedTime)
                             }
                             .background(
                                 MaterialTheme.colors.primary.copy(alpha = 0.1f),
@@ -1857,7 +2099,12 @@ private fun TimeboxContent(
             val taskCal = Calendar.getInstance().apply { timeInMillis = time }
             // Match slot if scheduledDate is the selected day, or (no date set,
             // section==TODAY and the selected day is today).
-            val dateMatches = task.scheduledDate?.let {
+            val dateMatches = if (task.isRepeatable) {
+                // A repeating task shows on every day it repeats on, from its
+                // current occurrence onwards.
+                val from = task.scheduledDate?.let { dayStartOf(it) } ?: todayStart
+                selectedDayStart >= from && task.repeatsOn(selectedDayStart)
+            } else task.scheduledDate?.let {
                 val d = Calendar.getInstance().apply { timeInMillis = it }
                 val t = Calendar.getInstance().apply { timeInMillis = selectedDayStart }
                 d.get(Calendar.YEAR) == t.get(Calendar.YEAR) &&
@@ -1873,6 +2120,11 @@ private fun TimeboxContent(
     }
 
     var addingForHour by remember { mutableStateOf<Int?>(null) }
+
+    // A later repeat of a repeating task, not the occurrence the task itself is on:
+    // it can't be ticked off yet and always shows as open.
+    fun isUpcomingRepeat(task: TodoTask): Boolean =
+        task.isRepeatable && task.scheduledDate?.let { dayStartOf(it) } != selectedDayStart
 
     Column(modifier = Modifier.padding(16.dp)) {
         Row(
@@ -2074,7 +2326,9 @@ private fun TimeboxContent(
                         }
                     } else {
                         Column(modifier = Modifier.weight(1f)) {
-                            items.forEach { task ->
+                            items.forEach { slotTask ->
+                                val upcomingRepeat = isUpcomingRepeat(slotTask)
+                                val task = if (upcomingRepeat) slotTask.copy(isDone = false) else slotTask
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -2090,7 +2344,19 @@ private fun TimeboxContent(
                                         ),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    IconButton(
+                                    if (upcomingRepeat) {
+                                        Box(
+                                            modifier = Modifier.size(32.dp),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.Refresh,
+                                                contentDescription = "Repeats ${RepeatDays.label(task.repeatDays)}",
+                                                tint = MaterialTheme.colors.primary.copy(alpha = 0.7f),
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                        }
+                                    } else IconButton(
                                         onClick = { onToggleDone(task.id) },
                                         modifier = Modifier.size(32.dp)
                                     ) {
@@ -2107,7 +2373,7 @@ private fun TimeboxContent(
                                     Row(
                                         modifier = Modifier
                                             .weight(1f)
-                                            .clickable { onEditTask(task) }
+                                            .clickable { onEditTask(slotTask) }
                                             .padding(vertical = 6.dp),
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
@@ -2143,7 +2409,8 @@ private fun TimeboxContent(
                                             )
                                         }
                                     }
-                                    IconButton(
+                                    // Untiming a later repeat would untime every repeat; edit the task instead.
+                                    if (!upcomingRepeat) IconButton(
                                         onClick = { onUnschedule(task.id) },
                                         modifier = Modifier.size(32.dp)
                                     ) {

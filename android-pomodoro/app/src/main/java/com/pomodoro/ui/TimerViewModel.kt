@@ -167,8 +167,32 @@ data class TodoTask(
      * When the task was ticked off, or null while it is open. A non-repeatable task
      * done on an earlier day is archived by the day rollover, so it drops off the lists.
      */
-    val completedAt: Long? = null
+    val completedAt: Long? = null,
+    /**
+     * Days of the week a repeating task comes back on, as [Calendar.DAY_OF_WEEK]
+     * values. Null or empty means every day (tasks saved before this existed).
+     */
+    val repeatDays: List<Int>? = null
 ) {
+    /** True when this repeating task has an occurrence on the day containing [dayMillis]. */
+    fun repeatsOn(dayMillis: Long): Boolean {
+        if (!isRepeatable) return false
+        val days = repeatDays
+        if (days.isNullOrEmpty()) return true
+        val dow = Calendar.getInstance().apply { timeInMillis = dayMillis }.get(Calendar.DAY_OF_WEEK)
+        return dow in days
+    }
+
+    /** Start of the first day on or after [fromDayStart] this task repeats on. */
+    fun nextOccurrenceDay(fromDayStart: Long): Long {
+        val c = Calendar.getInstance().apply { timeInMillis = dayStartOf(fromDayStart) }
+        repeat(7) {
+            if (repeatsOn(c.timeInMillis)) return c.timeInMillis
+            c.add(Calendar.DAY_OF_YEAR, 1)
+        }
+        return dayStartOf(fromDayStart)
+    }
+
     /** Minutes the slot runs past midnight-of-day for start/end, or null when unset. */
     val startMinuteOfDay: Int? get() = scheduledTime?.let { minuteOfDay(it) }
     val endMinuteOfDay: Int?
@@ -176,6 +200,50 @@ data class TodoTask(
             val start = startMinuteOfDay ?: return null
             return endTime?.let { minuteOfDay(it) }?.takeIf { it > start }
         }
+}
+
+/** The repeat frequency presets offered in the task dialog. */
+object RepeatDays {
+    val EVERY_DAY: List<Int>? = null
+    val WEEKDAYS = listOf(Calendar.MONDAY, Calendar.TUESDAY, Calendar.WEDNESDAY, Calendar.THURSDAY, Calendar.FRIDAY)
+    val WEEKENDS = listOf(Calendar.SATURDAY, Calendar.SUNDAY)
+
+    /** Short label like "Daily", "Weekdays", "Weekends" or "Mon, Wed, Fri". */
+    fun label(days: List<Int>?): String {
+        val set = days?.toSet()
+        return when {
+            set.isNullOrEmpty() || set.size == 7 -> "Daily"
+            set == WEEKDAYS.toSet() -> "Weekdays"
+            set == WEEKENDS.toSet() -> "Weekends"
+            else -> ORDER.filter { it in set }.joinToString(", ") { SHORT_NAMES.getValue(it) }
+        }
+    }
+
+    /** Monday-first display order. */
+    val ORDER = listOf(Calendar.MONDAY, Calendar.TUESDAY, Calendar.WEDNESDAY, Calendar.THURSDAY, Calendar.FRIDAY, Calendar.SATURDAY, Calendar.SUNDAY)
+    val SHORT_NAMES = mapOf(
+        Calendar.MONDAY to "Mon", Calendar.TUESDAY to "Tue", Calendar.WEDNESDAY to "Wed",
+        Calendar.THURSDAY to "Thu", Calendar.FRIDAY to "Fri", Calendar.SATURDAY to "Sat", Calendar.SUNDAY to "Sun"
+    )
+}
+
+/** Local midnight of the day containing [millis]. */
+fun dayStartOf(millis: Long): Long = Calendar.getInstance().apply {
+    timeInMillis = millis
+    set(Calendar.HOUR_OF_DAY, 0)
+    set(Calendar.MINUTE, 0)
+    set(Calendar.SECOND, 0)
+    set(Calendar.MILLISECOND, 0)
+}.timeInMillis
+
+/** [timeMillis]'s time of day moved onto the day starting at [dayStart]. */
+fun timeOnDay(timeMillis: Long, dayStart: Long): Long {
+    val tc = Calendar.getInstance().apply { timeInMillis = timeMillis }
+    return Calendar.getInstance().apply {
+        timeInMillis = dayStart
+        set(Calendar.HOUR_OF_DAY, tc.get(Calendar.HOUR_OF_DAY))
+        set(Calendar.MINUTE, tc.get(Calendar.MINUTE))
+    }.timeInMillis
 }
 
 /** Minutes since local midnight for the given instant. */
@@ -1179,26 +1247,26 @@ class TimerViewModel(application: Application) : AndroidViewModel(application) {
                 // Left over from a previous day: keep the task, drop its time slot.
                 task.copy(scheduledDate = null, scheduledTime = null, endTime = null)
             } else if (task.isRepeatable) {
-                val isAlreadyToday = task.scheduledDate?.let { d ->
-                    val c = Calendar.getInstance().apply { timeInMillis = d }
-                    c.get(Calendar.YEAR) == todayYear && c.get(Calendar.DAY_OF_YEAR) == todayDay
-                } ?: false
-                if (!isAlreadyToday) {
-                    val newScheduledTime = task.scheduledTime?.let { t ->
-                        val tc = Calendar.getInstance().apply { timeInMillis = t }
-                        Calendar.getInstance().apply {
-                            timeInMillis = todayMillis
-                            set(Calendar.HOUR_OF_DAY, tc.get(Calendar.HOUR_OF_DAY))
-                            set(Calendar.MINUTE, tc.get(Calendar.MINUTE))
-                        }.timeInMillis
+                val date = task.scheduledDate?.let { dayStartOf(it) }
+                when {
+                    // Already on today's occurrence; just make sure it sits in Today.
+                    date == todayMillis ->
+                        if (task.section != TodoSection.TODAY) task.copy(section = TodoSection.TODAY) else task
+                    // Waiting for a later occurrence (e.g. a weekday task over the weekend).
+                    date != null && date > todayMillis && task.repeatsOn(date) -> task
+                    else -> {
+                        // Roll on to the next day it repeats on: today if it repeats
+                        // today, otherwise it waits in Planned until that day.
+                        val next = task.nextOccurrenceDay(todayMillis)
+                        task.copy(
+                            section = if (next == todayMillis) TodoSection.TODAY else TodoSection.PLANNED,
+                            isDone = false,
+                            completedAt = null,
+                            scheduledDate = next,
+                            scheduledTime = task.scheduledTime?.let { timeOnDay(it, next) }
+                        )
                     }
-                    task.copy(
-                        section = TodoSection.TODAY,
-                        isDone = false,
-                        scheduledDate = todayMillis,
-                        scheduledTime = newScheduledTime
-                    )
-                } else task
+                }
             } else if (task.section == TodoSection.PLANNED && task.scheduledDate != null) {
                 val taskCal = Calendar.getInstance().apply { timeInMillis = task.scheduledDate }
                 if (taskCal.get(Calendar.YEAR) == todayYear && taskCal.get(Calendar.DAY_OF_YEAR) == todayDay) {
@@ -1216,7 +1284,7 @@ class TimerViewModel(application: Application) : AndroidViewModel(application) {
         })
     }
 
-    fun updateTodoTask(id: Long, name: String, description: String, subtasks: List<TodoSubtask>, scheduledDate: Long?, scheduledTime: Long?, isRepeatable: Boolean, priority: TaskPriority, addPlanning: Boolean = false, focusMinutes: Int? = null, endTime: Long? = null, isDone: Boolean? = null) {
+    fun updateTodoTask(id: Long, name: String, description: String, subtasks: List<TodoSubtask>, scheduledDate: Long?, scheduledTime: Long?, isRepeatable: Boolean, priority: TaskPriority, addPlanning: Boolean = false, focusMinutes: Int? = null, endTime: Long? = null, isDone: Boolean? = null, repeatDays: List<Int>? = null) {
         val existing = _todoTasks.value ?: return
         var doneChange: Pair<TodoTask, Boolean>? = null
         val today = Calendar.getInstance()
@@ -1231,28 +1299,42 @@ class TimerViewModel(application: Application) : AndroidViewModel(application) {
 
         _todoTasks.postValue(existing.flatMap {
             if (it.id == id) {
-                val isDateToday = scheduledDate != null && Calendar.getInstance().apply {
-                    timeInMillis = scheduledDate
+                val days = repeatDays?.distinct()?.takeIf { d -> isRepeatable && d.isNotEmpty() && d.size < 7 }
+                // Anchor a repeating task to its first occurrence from today (or from the
+                // chosen start date), so it isn't reset on its own creation day and lands
+                // on a day it actually repeats on.
+                val finalDate = if (isRepeatable) {
+                    val probe = it.copy(isRepeatable = true, repeatDays = days)
+                    val from = scheduledDate?.let { d -> maxOf(dayStartOf(d), todayDateOnly) } ?: todayDateOnly
+                    probe.nextOccurrenceDay(from)
+                } else scheduledDate
+                val finalTime = if (isRepeatable && finalDate != null) scheduledTime?.let { t -> timeOnDay(t, finalDate) } else scheduledTime
+
+                val isDateToday = finalDate != null && Calendar.getInstance().apply {
+                    timeInMillis = finalDate
                 }.let { cal -> cal.get(Calendar.YEAR) == todayYear && cal.get(Calendar.DAY_OF_YEAR) == todayDay }
 
-                val newSection = if (isDateToday && it.section == TodoSection.PLANNED) TodoSection.TODAY else it.section
-
-                // Anchor a freshly-marked-repeatable task to today so it isn't reset on its own creation day.
-                val finalDate = if (isRepeatable && scheduledDate == null) todayDateOnly else scheduledDate
+                val newSection = when {
+                    isDateToday && it.section == TodoSection.PLANNED -> TodoSection.TODAY
+                    // A repeating task whose next occurrence is a later day waits in Planned.
+                    isRepeatable && !isDateToday && it.section == TodoSection.TODAY -> TodoSection.PLANNED
+                    else -> it.section
+                }
 
                 val updated = it.copy(
                     text = name.trim().ifBlank { it.text },
                     description = description,
                     subtasks = subtasks.filter { s -> s.text.isNotBlank() },
                     scheduledDate = finalDate,
-                    scheduledTime = scheduledTime,
+                    scheduledTime = finalTime,
                     section = newSection,
                     isRepeatable = isRepeatable,
+                    repeatDays = days,
                     priority = priority,
                     focusMinutes = focusMinutes?.takeIf { m -> m > 0 },
                     // An end time needs a start, and has to come after it.
                     endTime = endTime?.takeIf { e ->
-                        scheduledTime != null && minuteOfDay(e) > minuteOfDay(scheduledTime)
+                        finalTime != null && minuteOfDay(e) > minuteOfDay(finalTime)
                     }
                 ).let { u ->
                     if (isDone == null || isDone == it.isDone) u
