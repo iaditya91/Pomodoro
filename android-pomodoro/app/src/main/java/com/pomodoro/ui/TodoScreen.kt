@@ -291,8 +291,8 @@ fun TodoScreen(
                 tasks = tasks,
                 onAddAtSlot = { text, slotMillis -> viewModel.addTodoTaskAtSlot(text, slotMillis) },
                 onAssignToSlot = { id, slotMillis -> viewModel.assignTodoToSlot(id, slotMillis) },
-                onUnschedule = { id -> viewModel.unscheduleTodoTime(id) },
-                onToggleDone = { id -> viewModel.toggleTodoDone(id) },
+                onUnschedule = { id, day -> viewModel.removeTodoFromDay(id, day) },
+                onToggleDone = { id, day -> viewModel.toggleTodoDoneOnDay(id, day) },
                 onEditTask = { task -> editingTask = task },
                 onPlayTask = { task ->
                     viewModel.startFocusWithTask(ctx, task.text, task.subtasks, task.focusMinutes)
@@ -454,8 +454,8 @@ fun TodoScreen(
             onAssignToSlot = { id, slotMillis ->
                 viewModel.assignTodoToSlot(id, slotMillis)
             },
-            onUnschedule = { id -> viewModel.unscheduleTodoTime(id) },
-            onToggleDone = { id -> viewModel.toggleTodoDone(id) },
+            onUnschedule = { id, day -> viewModel.removeTodoFromDay(id, day) },
+            onToggleDone = { id, day -> viewModel.toggleTodoDoneOnDay(id, day) },
             onEditTask = { task -> editingTask = task },
             onPlayTask = { task ->
                 showTimebox = false
@@ -1967,8 +1967,8 @@ private fun TimeboxDialog(
     onDismiss: () -> Unit,
     onAddAtSlot: (text: String, slotMillis: Long) -> Unit,
     onAssignToSlot: (taskId: Long, slotMillis: Long) -> Unit,
-    onUnschedule: (taskId: Long) -> Unit,
-    onToggleDone: (taskId: Long) -> Unit,
+    onUnschedule: (taskId: Long, dayStart: Long) -> Unit,
+    onToggleDone: (taskId: Long, dayStart: Long) -> Unit,
     onEditTask: (TodoTask) -> Unit,
     onPlayTask: (TodoTask) -> Unit
 ) {
@@ -2004,8 +2004,8 @@ private fun InlineTimebox(
     tasks: List<TodoTask>,
     onAddAtSlot: (text: String, slotMillis: Long) -> Unit,
     onAssignToSlot: (taskId: Long, slotMillis: Long) -> Unit,
-    onUnschedule: (taskId: Long) -> Unit,
-    onToggleDone: (taskId: Long) -> Unit,
+    onUnschedule: (taskId: Long, dayStart: Long) -> Unit,
+    onToggleDone: (taskId: Long, dayStart: Long) -> Unit,
     onEditTask: (TodoTask) -> Unit,
     onPlayTask: (TodoTask) -> Unit
 ) {
@@ -2040,8 +2040,8 @@ private fun TimeboxContent(
     onClose: (() -> Unit)?,
     onAddAtSlot: (text: String, slotMillis: Long) -> Unit,
     onAssignToSlot: (taskId: Long, slotMillis: Long) -> Unit,
-    onUnschedule: (taskId: Long) -> Unit,
-    onToggleDone: (taskId: Long) -> Unit,
+    onUnschedule: (taskId: Long, dayStart: Long) -> Unit,
+    onToggleDone: (taskId: Long, dayStart: Long) -> Unit,
     onEditTask: (TodoTask) -> Unit,
     onPlayTask: (TodoTask) -> Unit,
     hoursModifier: Modifier = Modifier
@@ -2103,7 +2103,7 @@ private fun TimeboxContent(
                 // A repeating task shows on every day it repeats on, from its
                 // current occurrence onwards.
                 val from = task.scheduledDate?.let { dayStartOf(it) } ?: todayStart
-                selectedDayStart >= from && task.repeatsOn(selectedDayStart)
+                selectedDayStart >= from && task.occursOn(selectedDayStart)
             } else task.scheduledDate?.let {
                 val d = Calendar.getInstance().apply { timeInMillis = it }
                 val t = Calendar.getInstance().apply { timeInMillis = selectedDayStart }
@@ -2120,11 +2120,6 @@ private fun TimeboxContent(
     }
 
     var addingForHour by remember { mutableStateOf<Int?>(null) }
-
-    // A later repeat of a repeating task, not the occurrence the task itself is on:
-    // it can't be ticked off yet and always shows as open.
-    fun isUpcomingRepeat(task: TodoTask): Boolean =
-        task.isRepeatable && task.scheduledDate?.let { dayStartOf(it) } != selectedDayStart
 
     Column(modifier = Modifier.padding(16.dp)) {
         Row(
@@ -2327,8 +2322,9 @@ private fun TimeboxContent(
                     } else {
                         Column(modifier = Modifier.weight(1f)) {
                             items.forEach { slotTask ->
-                                val upcomingRepeat = isUpcomingRepeat(slotTask)
-                                val task = if (upcomingRepeat) slotTask.copy(isDone = false) else slotTask
+                                // A repeating task shows the done state of this day's occurrence.
+                                val task = if (slotTask.isRepeatable)
+                                    slotTask.copy(isDone = slotTask.isDoneOnDay(selectedDayStart)) else slotTask
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -2344,20 +2340,8 @@ private fun TimeboxContent(
                                         ),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    if (upcomingRepeat) {
-                                        Box(
-                                            modifier = Modifier.size(32.dp),
-                                            contentAlignment = Alignment.Center
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Default.Refresh,
-                                                contentDescription = "Repeats ${RepeatDays.label(task.repeatDays)}",
-                                                tint = MaterialTheme.colors.primary.copy(alpha = 0.7f),
-                                                modifier = Modifier.size(16.dp)
-                                            )
-                                        }
-                                    } else IconButton(
-                                        onClick = { onToggleDone(task.id) },
+                                    IconButton(
+                                        onClick = { onToggleDone(task.id, selectedDayStart) },
                                         modifier = Modifier.size(32.dp)
                                     ) {
                                         Icon(
@@ -2409,14 +2393,14 @@ private fun TimeboxContent(
                                             )
                                         }
                                     }
-                                    // Untiming a later repeat would untime every repeat; edit the task instead.
-                                    if (!upcomingRepeat) IconButton(
-                                        onClick = { onUnschedule(task.id) },
+                                    // On a repeating task this removes it from this day only.
+                                    IconButton(
+                                        onClick = { onUnschedule(task.id, selectedDayStart) },
                                         modifier = Modifier.size(32.dp)
                                     ) {
                                         Icon(
                                             imageVector = Icons.Default.Close,
-                                            contentDescription = "Untime task",
+                                            contentDescription = if (task.isRepeatable) "Remove from this day" else "Untime task",
                                             tint = MaterialTheme.colors.onSurface.copy(alpha = 0.5f),
                                             modifier = Modifier.size(16.dp)
                                         )

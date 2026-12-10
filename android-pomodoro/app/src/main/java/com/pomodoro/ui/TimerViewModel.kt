@@ -115,7 +115,8 @@ data class DailyGoal(
 data class Mistake(
     val id: Long = System.nanoTime(),
     val text: String = "",
-    val timestamp: Long = System.currentTimeMillis()
+    val timestamp: Long = System.currentTimeMillis(),
+    val description: String = ""
 )
 
 /** Local calendar day key ("yyyy-MM-dd") for the given instant. */
@@ -172,8 +173,23 @@ data class TodoTask(
      * Days of the week a repeating task comes back on, as [Calendar.DAY_OF_WEEK]
      * values. Null or empty means every day (tasks saved before this existed).
      */
-    val repeatDays: List<Int>? = null
+    val repeatDays: List<Int>? = null,
+    /** Starts of days a repeating task was removed from, just for that day. */
+    val skippedDays: List<Long>? = null,
+    /** Starts of later days a repeating task was already ticked off for. */
+    val doneDays: List<Long>? = null
 ) {
+    /** True when this repeating task comes back on [dayMillis]'s day and wasn't removed from it. */
+    fun occursOn(dayMillis: Long): Boolean =
+        repeatsOn(dayMillis) && skippedDays?.contains(dayStartOf(dayMillis)) != true
+
+    /** Whether the occurrence on [dayMillis]'s day is ticked off. */
+    fun isDoneOnDay(dayMillis: Long): Boolean {
+        val day = dayStartOf(dayMillis)
+        return if (scheduledDate?.let { dayStartOf(it) } == day) isDone
+        else doneDays?.contains(day) == true
+    }
+
     /** True when this repeating task has an occurrence on the day containing [dayMillis]. */
     fun repeatsOn(dayMillis: Long): Boolean {
         if (!isRepeatable) return false
@@ -183,14 +199,33 @@ data class TodoTask(
         return dow in days
     }
 
-    /** Start of the first day on or after [fromDayStart] this task repeats on. */
+    /** Start of the first day on or after [fromDayStart] this task occurs on. */
     fun nextOccurrenceDay(fromDayStart: Long): Long {
         val c = Calendar.getInstance().apply { timeInMillis = dayStartOf(fromDayStart) }
-        repeat(7) {
-            if (repeatsOn(c.timeInMillis)) return c.timeInMillis
+        // Skipped days can push it out past a week, so look a while ahead.
+        repeat(400) {
+            if (occursOn(c.timeInMillis)) return c.timeInMillis
             c.add(Calendar.DAY_OF_YEAR, 1)
         }
         return dayStartOf(fromDayStart)
+    }
+
+    /**
+     * This repeating task moved onto its occurrence on [day] (a day start): in Today
+     * if that is [todayStart], else waiting in Planned, ticked if it was done ahead.
+     * Per-day marks for days already behind it are dropped.
+     */
+    fun moveToOccurrence(day: Long, todayStart: Long): TodoTask {
+        val done = doneDays?.contains(day) == true
+        return copy(
+            section = if (day == todayStart) TodoSection.TODAY else TodoSection.PLANNED,
+            isDone = done,
+            completedAt = if (done) System.currentTimeMillis() else null,
+            scheduledDate = day,
+            scheduledTime = scheduledTime?.let { timeOnDay(it, day) },
+            skippedDays = skippedDays?.filter { it > day }?.takeIf { it.isNotEmpty() },
+            doneDays = doneDays?.filter { it > day }?.takeIf { it.isNotEmpty() }
+        )
     }
 
     /** Minutes the slot runs past midnight-of-day for start/end, or null when unset. */
@@ -857,6 +892,15 @@ class TimerViewModel(application: Application) : AndroidViewModel(application) {
         _dailyGoals.value = (_dailyGoals.value ?: emptyList()) + DailyGoal(text = t, day = day)
     }
 
+    /** Copies goals to [toDay] as not done, skipping any whose text that day already has. */
+    fun copyDailyGoals(goals: List<DailyGoal>, toDay: String) {
+        val current = _dailyGoals.value ?: emptyList()
+        val existing = current.filter { it.day == toDay }.map { it.text.lowercase() }.toMutableSet()
+        val copies = goals.filter { existing.add(it.text.lowercase()) }
+            .mapIndexed { i, g -> DailyGoal(id = System.nanoTime() + i, text = g.text, day = toDay) }
+        if (copies.isNotEmpty()) _dailyGoals.value = current + copies
+    }
+
     fun toggleDailyGoal(id: Long) {
         _dailyGoals.value = (_dailyGoals.value ?: emptyList()).map {
             if (it.id == id) it.copy(isDone = !it.isDone) else it
@@ -873,6 +917,14 @@ class TimerViewModel(application: Application) : AndroidViewModel(application) {
         val t = text.trim()
         if (t.isEmpty()) return
         _mistakes.value = listOf(Mistake(text = t)) + (_mistakes.value ?: emptyList())
+    }
+
+    fun updateMistake(id: Long, text: String, description: String) {
+        val t = text.trim()
+        if (t.isEmpty()) return
+        _mistakes.value = (_mistakes.value ?: emptyList()).map {
+            if (it.id == id) it.copy(text = t, description = description.trim()) else it
+        }
     }
 
     fun deleteMistake(id: Long) {
@@ -1176,6 +1228,56 @@ class TimerViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     /**
+     * Ticks a repeating task off (or back on) for just the day starting at [dayStart].
+     * The task's current occurrence is its own done flag; later days are remembered.
+     */
+    fun toggleRepeatDoneOn(id: Long, dayStart: Long) {
+        val existing = _todoTasks.value ?: return
+        val task = existing.find { it.id == id } ?: return
+        if (task.scheduledDate?.let { dayStartOf(it) } == dayStart) {
+            toggleTodoDone(id)
+            return
+        }
+        val current = task.doneDays.orEmpty()
+        val updated = if (dayStart in current) current - dayStart else current + dayStart
+        _todoTasks.postValue(existing.map {
+            if (it.id == id) it.copy(doneDays = updated.takeIf { d -> d.isNotEmpty() }) else it
+        })
+    }
+
+    /** Timebox checkbox: repeating tasks tick off just that day, others the whole task. */
+    fun toggleTodoDoneOnDay(id: Long, dayStart: Long) {
+        val task = _todoTasks.value?.find { it.id == id } ?: return
+        if (task.isRepeatable) toggleRepeatDoneOn(id, dayStart) else toggleTodoDone(id)
+    }
+
+    /** Timebox cross: repeating tasks leave just that day, others lose their time slot. */
+    fun removeTodoFromDay(id: Long, dayStart: Long) {
+        val task = _todoTasks.value?.find { it.id == id } ?: return
+        if (task.isRepeatable) skipRepeatOn(id, dayStart) else unscheduleTodoTime(id)
+    }
+
+    /**
+     * Removes a repeating task from the day starting at [dayStart] only. When that
+     * is the occurrence it is sitting on, it moves straight on to its next one.
+     */
+    fun skipRepeatOn(id: Long, dayStart: Long) {
+        val existing = _todoTasks.value ?: return
+        val todayStart = dayStartOf(System.currentTimeMillis())
+        _todoTasks.postValue(existing.map { task ->
+            if (task.id != id || !task.isRepeatable) return@map task
+            val skipped = task.copy(
+                skippedDays = (task.skippedDays.orEmpty() + dayStart).distinct(),
+                doneDays = task.doneDays?.minus(dayStart)?.takeIf { it.isNotEmpty() }
+            )
+            if (task.scheduledDate?.let { dayStartOf(it) } == dayStart) {
+                val next = skipped.nextOccurrenceDay(maxOf(dayStart, todayStart))
+                skipped.moveToOccurrence(next, todayStart)
+            } else skipped
+        })
+    }
+
+    /**
      * Ticking a task off writes it into today's Journal; un-ticking it removes
      * today's entry again. Entries from earlier days are left alone, and nothing
      * here runs when a task is deleted, so the Journal keeps what was done.
@@ -1253,18 +1355,12 @@ class TimerViewModel(application: Application) : AndroidViewModel(application) {
                     date == todayMillis ->
                         if (task.section != TodoSection.TODAY) task.copy(section = TodoSection.TODAY) else task
                     // Waiting for a later occurrence (e.g. a weekday task over the weekend).
-                    date != null && date > todayMillis && task.repeatsOn(date) -> task
+                    date != null && date > todayMillis && task.occursOn(date) -> task
                     else -> {
                         // Roll on to the next day it repeats on: today if it repeats
                         // today, otherwise it waits in Planned until that day.
                         val next = task.nextOccurrenceDay(todayMillis)
-                        task.copy(
-                            section = if (next == todayMillis) TodoSection.TODAY else TodoSection.PLANNED,
-                            isDone = false,
-                            completedAt = null,
-                            scheduledDate = next,
-                            scheduledTime = task.scheduledTime?.let { timeOnDay(it, next) }
-                        )
+                        task.moveToOccurrence(next, todayMillis)
                     }
                 }
             } else if (task.section == TodoSection.PLANNED && task.scheduledDate != null) {

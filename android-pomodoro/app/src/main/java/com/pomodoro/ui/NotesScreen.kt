@@ -30,11 +30,16 @@ import androidx.compose.material.Divider
 import androidx.compose.material.Icon
 import androidx.compose.material.IconButton
 import androidx.compose.material.MaterialTheme
+import androidx.compose.material.OutlinedTextField
+import androidx.compose.material.TextButton
+import androidx.compose.material.TextFieldDefaults
 import androidx.compose.material.Text
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CalendarMonth
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Redo
 import androidx.compose.material.icons.filled.ChevronLeft
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Close
@@ -57,6 +62,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
@@ -107,6 +113,7 @@ fun NotesScreen(viewModel: TimerViewModel) {
             DailyGoalsSection(
                 goals = goals,
                 onAdd = viewModel::addDailyGoal,
+                onCopy = viewModel::copyDailyGoals,
                 onToggle = viewModel::toggleDailyGoal,
                 onDelete = viewModel::deleteDailyGoal
             )
@@ -125,6 +132,7 @@ fun NotesScreen(viewModel: TimerViewModel) {
             MistakesSection(
                 mistakes = mistakes,
                 onAdd = viewModel::addMistake,
+                onUpdate = viewModel::updateMistake,
                 onDelete = viewModel::deleteMistake
             )
         }
@@ -216,6 +224,7 @@ private fun shiftDayKey(key: String, days: Int): String =
 private fun DailyGoalsSection(
     goals: List<DailyGoal>,
     onAdd: (day: String, text: String) -> Unit,
+    onCopy: (goals: List<DailyGoal>, toDay: String) -> Unit,
     onToggle: (Long) -> Unit,
     onDelete: (Long) -> Unit
 ) {
@@ -361,8 +370,17 @@ private fun DailyGoalsSection(
                 )
             }
 
+            val nextDay = shiftDayKey(selectedDay, 1)
+            val nextTexts = byDay[nextDay].orEmpty().map { it.text.lowercase() }.toSet()
+
             dayGoals.forEach { goal ->
-                GoalRow(goal = goal, onToggle = { onToggle(goal.id) }, onDelete = { onDelete(goal.id) })
+                GoalRow(
+                    goal = goal,
+                    copiedToNextDay = goal.text.lowercase() in nextTexts,
+                    onToggle = { onToggle(goal.id) },
+                    onCopyToNextDay = { onCopy(listOf(goal), nextDay) },
+                    onDelete = { onDelete(goal.id) }
+                )
                 Spacer(modifier = Modifier.height(6.dp))
             }
 
@@ -376,7 +394,13 @@ private fun DailyGoalsSection(
 }
 
 @Composable
-private fun GoalRow(goal: DailyGoal, onToggle: () -> Unit, onDelete: () -> Unit) {
+private fun GoalRow(
+    goal: DailyGoal,
+    copiedToNextDay: Boolean,
+    onToggle: () -> Unit,
+    onCopyToNextDay: () -> Unit,
+    onDelete: () -> Unit
+) {
     val primary = MaterialTheme.colors.primary
     Row(
         verticalAlignment = Alignment.CenterVertically,
@@ -404,6 +428,19 @@ private fun GoalRow(goal: DailyGoal, onToggle: () -> Unit, onDelete: () -> Unit)
             textDecoration = if (goal.isDone) TextDecoration.LineThrough else null,
             modifier = Modifier.weight(1f)
         )
+        IconButton(
+            onClick = onCopyToNextDay,
+            enabled = !copiedToNextDay,
+            modifier = Modifier.size(36.dp)
+        ) {
+            Icon(
+                imageVector = if (copiedToNextDay) Icons.Default.Check else Icons.Default.Redo,
+                contentDescription = if (copiedToNextDay) "Already on next day" else "Copy to next day",
+                tint = if (copiedToNextDay) primary.copy(alpha = 0.5f)
+                else MaterialTheme.colors.onSurface.copy(alpha = 0.4f),
+                modifier = Modifier.size(18.dp)
+            )
+        }
         IconButton(onClick = onDelete, modifier = Modifier.size(36.dp)) {
             Icon(
                 imageVector = Icons.Default.Close,
@@ -628,6 +665,7 @@ private fun formatDayKey(key: String, pattern: String): String =
 private fun MistakesSection(
     mistakes: List<Mistake>,
     onAdd: (String) -> Unit,
+    onUpdate: (id: Long, text: String, description: String) -> Unit,
     onDelete: (Long) -> Unit
 ) {
     val dateFormat = remember { SimpleDateFormat("MMM d, yyyy", Locale.getDefault()) }
@@ -668,56 +706,150 @@ private fun MistakesSection(
             }
 
             mistakes.forEach { m ->
+                MistakeRow(
+                    mistake = m,
+                    date = dateFormat.format(Date(m.timestamp)),
+                    accent = accent,
+                    onSave = { text, description -> onUpdate(m.id, text, description) },
+                    onDelete = { onDelete(m.id) }
+                )
+            }
+        }
+    }
+}
+
+/** A mistake; tap it to edit its title and description in place. */
+@Composable
+private fun MistakeRow(
+    mistake: Mistake,
+    date: String,
+    accent: Color,
+    onSave: (text: String, description: String) -> Unit,
+    onDelete: () -> Unit
+) {
+    var editing by rememberSaveable(mistake.id) { mutableStateOf(false) }
+    var title by rememberSaveable(mistake.id) { mutableStateOf(mistake.text) }
+    var description by rememberSaveable(mistake.id) { mutableStateOf(mistake.description) }
+    val sentences = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences)
+    val fieldColors = TextFieldDefaults.outlinedTextFieldColors(
+        focusedBorderColor = accent,
+        cursorColor = accent,
+        focusedLabelColor = accent
+    )
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 4.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(accent.copy(alpha = 0.06f))
+            .clickable(enabled = !editing) {
+                title = mistake.text
+                description = mistake.description
+                editing = true
+            }
+            .height(IntrinsicSize.Min),
+        verticalAlignment = if (editing) Alignment.Top else Alignment.CenterVertically
+    ) {
+        // Accent bar down the left edge.
+        Box(
+            modifier = Modifier
+                .width(4.dp)
+                .fillMaxHeight()
+                .background(accent.copy(alpha = 0.7f))
+        )
+        if (editing) {
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(10.dp)
+            ) {
+                OutlinedTextField(
+                    value = title,
+                    onValueChange = { title = it },
+                    label = { Text("Mistake") },
+                    singleLine = true,
+                    keyboardOptions = sentences,
+                    colors = fieldColors,
+                    textStyle = MaterialTheme.typography.body2,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                OutlinedTextField(
+                    value = description,
+                    onValueChange = { description = it },
+                    label = { Text("Description (what happened, how to avoid it)") },
+                    keyboardOptions = sentences,
+                    colors = fieldColors,
+                    textStyle = MaterialTheme.typography.body2,
+                    minLines = 3,
+                    modifier = Modifier.fillMaxWidth()
+                )
                 Row(
+                    horizontalArrangement = Arrangement.End,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(vertical = 4.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(accent.copy(alpha = 0.06f))
-                        .height(IntrinsicSize.Min),
-                    verticalAlignment = Alignment.CenterVertically
+                        .padding(top = 6.dp)
                 ) {
-                    // Accent bar down the left edge.
-                    Box(
-                        modifier = Modifier
-                            .width(4.dp)
-                            .fillMaxHeight()
-                            .background(accent.copy(alpha = 0.7f))
-                    )
-                    Icon(
-                        imageVector = Icons.Default.ErrorOutline,
-                        contentDescription = null,
-                        tint = accent.copy(alpha = 0.8f),
-                        modifier = Modifier
-                            .padding(start = 10.dp)
-                            .size(18.dp)
-                    )
-                    Column(
-                        modifier = Modifier
-                            .weight(1f)
-                            .padding(start = 10.dp, top = 10.dp, bottom = 10.dp)
-                    ) {
-                        Text(
-                            text = m.text,
-                            style = MaterialTheme.typography.body2,
-                            color = MaterialTheme.colors.onSurface.copy(alpha = 0.9f)
-                        )
-                        Spacer(modifier = Modifier.height(2.dp))
-                        Text(
-                            text = dateFormat.format(Date(m.timestamp)),
-                            style = MaterialTheme.typography.caption,
-                            color = MaterialTheme.colors.onSurface.copy(alpha = 0.4f)
-                        )
+                    TextButton(onClick = { editing = false }) {
+                        Text("Cancel", color = MaterialTheme.colors.onSurface.copy(alpha = 0.6f))
                     }
-                    IconButton(onClick = { onDelete(m.id) }, modifier = Modifier.size(40.dp)) {
-                        Icon(
-                            imageVector = Icons.Default.Close,
-                            contentDescription = "Delete mistake",
-                            tint = MaterialTheme.colors.onSurface.copy(alpha = 0.3f),
-                            modifier = Modifier.size(16.dp)
-                        )
+                    TextButton(
+                        enabled = title.isNotBlank(),
+                        onClick = {
+                            onSave(
+                                title.trim().replaceFirstChar { it.titlecase(Locale.getDefault()) },
+                                description.trim().replaceFirstChar { it.titlecase(Locale.getDefault()) }
+                            )
+                            editing = false
+                        }
+                    ) {
+                        Text("Save", color = accent, fontWeight = FontWeight.SemiBold)
                     }
                 }
+            }
+        } else {
+            Icon(
+                imageVector = Icons.Default.ErrorOutline,
+                contentDescription = null,
+                tint = accent.copy(alpha = 0.8f),
+                modifier = Modifier
+                    .padding(start = 10.dp)
+                    .size(18.dp)
+            )
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(start = 10.dp, top = 10.dp, bottom = 10.dp)
+            ) {
+                Text(
+                    text = mistake.text,
+                    style = MaterialTheme.typography.body2,
+                    color = MaterialTheme.colors.onSurface.copy(alpha = 0.9f)
+                )
+                if (mistake.description.isNotBlank()) {
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        text = mistake.description,
+                        style = MaterialTheme.typography.body2,
+                        fontSize = 13.sp,
+                        color = MaterialTheme.colors.onSurface.copy(alpha = 0.65f)
+                    )
+                }
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = if (mistake.description.isBlank()) "$date · Tap to add a description" else date,
+                    style = MaterialTheme.typography.caption,
+                    color = MaterialTheme.colors.onSurface.copy(alpha = 0.4f)
+                )
+            }
+            IconButton(onClick = onDelete, modifier = Modifier.size(40.dp)) {
+                Icon(
+                    imageVector = Icons.Default.Close,
+                    contentDescription = "Delete mistake",
+                    tint = MaterialTheme.colors.onSurface.copy(alpha = 0.3f),
+                    modifier = Modifier.size(16.dp)
+                )
             }
         }
     }
@@ -729,7 +861,7 @@ private fun AddItemField(placeholder: String, accent: Color, onAdd: (String) -> 
     var text by remember { mutableStateOf("") }
     val submit = {
         if (text.isNotBlank()) {
-            onAdd(text)
+            onAdd(text.trim().replaceFirstChar { it.titlecase(Locale.getDefault()) })
             text = ""
         }
     }
@@ -756,7 +888,10 @@ private fun AddItemField(placeholder: String, accent: Color, onAdd: (String) -> 
                 singleLine = true,
                 textStyle = MaterialTheme.typography.body2.copy(color = MaterialTheme.colors.onSurface),
                 cursorBrush = SolidColor(accent),
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                keyboardOptions = KeyboardOptions(
+                    capitalization = KeyboardCapitalization.Sentences,
+                    imeAction = ImeAction.Done
+                ),
                 keyboardActions = KeyboardActions(onDone = { submit() }),
                 modifier = Modifier.fillMaxWidth()
             )

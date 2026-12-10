@@ -10,7 +10,6 @@ import com.google.gson.Gson
 import com.google.gson.reflect.TypeToken
 import com.pomodoro.ui.TodoSection
 import com.pomodoro.ui.TodoTask
-import com.pomodoro.ui.dayStartOf
 import java.util.Calendar
 
 /**
@@ -104,7 +103,7 @@ object TaskReminderScheduler {
             // task repeats on, and isn't an occurrence that was already ticked off.
             repeat(8) {
                 if (next.timeInMillis > now + LEEWAY_MILLIS &&
-                    task.repeatsOn(next.timeInMillis) &&
+                    task.occursOn(next.timeInMillis) &&
                     !isDoneOn(task, next.timeInMillis)
                 ) return next.timeInMillis
                 next.add(Calendar.DAY_OF_YEAR, 1)
@@ -134,10 +133,8 @@ object TaskReminderScheduler {
      * next time it opens, but an alarm may fire before that.
      */
     fun isDoneOn(task: TodoTask, dayMillis: Long): Boolean {
-        if (!task.isDone) return false
-        if (!task.isRepeatable) return true
-        val date = task.scheduledDate ?: return true
-        return dayStartOf(date) == dayStartOf(dayMillis)
+        if (!task.isRepeatable) return task.isDone
+        return task.isDoneOnDay(dayMillis)
     }
 
     /** True when the OS lets us fire alarms at the exact minute the user asked for. */
