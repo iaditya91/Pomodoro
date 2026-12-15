@@ -1,6 +1,8 @@
 package com.pomodoro.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -38,6 +40,8 @@ import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -458,6 +462,7 @@ private fun SystemCard(
 
     // Ticks for the current run through the checklist; cleared when the output is logged.
     var ticked by rememberSaveable(system.steps.size) { mutableStateOf(listOf<Int>()) }
+    var expanded by remember { mutableStateOf(false) }
     var reviewing by rememberSaveable { mutableStateOf(false) }
     var note by rememberSaveable { mutableStateOf("") }
 
@@ -465,7 +470,10 @@ private fun SystemCard(
         backgroundColor = MaterialTheme.colors.surface,
         shape = RoundedCornerShape(16.dp),
         elevation = 1.dp,
-        modifier = Modifier.fillMaxWidth()
+        modifier = Modifier.fillMaxWidth().clickable(
+            interactionSource = remember { MutableInteractionSource() },
+            indication = null
+        ) { expanded = !expanded }
     ) {
         Column(modifier = Modifier.padding(16.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -476,12 +484,20 @@ private fun SystemCard(
                     color = MaterialTheme.colors.onSurface,
                     modifier = Modifier.weight(1f)
                 )
-                IconButton(onClick = onEdit, modifier = Modifier.size(36.dp)) {
-                    Icon(Icons.Default.Edit, "Edit system", tint = muted, modifier = Modifier.size(20.dp))
+                if (expanded) {
+                    IconButton(onClick = onEdit, modifier = Modifier.size(36.dp)) {
+                        Icon(Icons.Default.Edit, "Edit system", tint = muted, modifier = Modifier.size(20.dp))
+                    }
+                    IconButton(onClick = onDelete, modifier = Modifier.size(36.dp)) {
+                        Icon(Icons.Default.Delete, "Delete system", tint = muted, modifier = Modifier.size(20.dp))
+                    }
                 }
-                IconButton(onClick = onDelete, modifier = Modifier.size(36.dp)) {
-                    Icon(Icons.Default.Delete, "Delete system", tint = muted, modifier = Modifier.size(20.dp))
-                }
+                Icon(
+                    imageVector = if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                    contentDescription = if (expanded) "Collapse" else "Expand",
+                    tint = muted,
+                    modifier = Modifier.size(24.dp)
+                )
             }
 
             Text(text = system.output, style = MaterialTheme.typography.body2, color = MaterialTheme.colors.onSurface)
@@ -504,6 +520,7 @@ private fun SystemCard(
                 color = muted
             )
 
+            if (expanded) {
             Spacer(modifier = Modifier.height(10.dp))
             Text(
                 text = "${system.triggerType.category.label} · ${system.triggerType.label}",
@@ -575,6 +592,7 @@ private fun SystemCard(
                         color = muted
                     )
                 }
+            }
             }
         }
     }
