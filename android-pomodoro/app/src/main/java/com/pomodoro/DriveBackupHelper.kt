@@ -19,6 +19,7 @@ import com.google.gson.reflect.TypeToken
 import com.pomodoro.ui.DailyGoal
 import com.pomodoro.ui.JournalEntry
 import com.pomodoro.ui.Mistake
+import com.pomodoro.ui.PomoSystem
 import com.pomodoro.ui.ReviewItem
 import com.pomodoro.ui.SavedReviewNote
 import com.pomodoro.ui.TodoTask
@@ -46,7 +47,8 @@ data class BackupPayload(
     val journalEntries: List<JournalEntry> = emptyList(),
     val settings: BackupSettings? = null,
     val dailyGoals: List<DailyGoal>? = null,
-    val mistakes: List<Mistake>? = null
+    val mistakes: List<Mistake>? = null,
+    val systems: List<PomoSystem>? = null
 )
 
 object DriveBackupHelper {
@@ -99,13 +101,13 @@ object DriveBackupHelper {
             .build()
     }
 
-    suspend fun backup(ctx: Context, notes: List<SavedReviewNote>, todoTasks: List<TodoTask> = emptyList(), journalEntries: List<JournalEntry> = emptyList(), settings: BackupSettings? = null, dailyGoals: List<DailyGoal> = emptyList(), mistakes: List<Mistake> = emptyList()): Result<Unit> {
+    suspend fun backup(ctx: Context, notes: List<SavedReviewNote>, todoTasks: List<TodoTask> = emptyList(), journalEntries: List<JournalEntry> = emptyList(), settings: BackupSettings? = null, dailyGoals: List<DailyGoal> = emptyList(), mistakes: List<Mistake> = emptyList(), systems: List<PomoSystem> = emptyList()): Result<Unit> {
         return withContext(Dispatchers.IO) {
             try {
                 val drive = getDriveService(ctx) ?: return@withContext Result.failure(
                     Exception("Not signed in")
                 )
-                val payload = BackupPayload(notes = notes, todoTasks = todoTasks, journalEntries = journalEntries, settings = settings, dailyGoals = dailyGoals, mistakes = mistakes)
+                val payload = BackupPayload(notes = notes, todoTasks = todoTasks, journalEntries = journalEntries, settings = settings, dailyGoals = dailyGoals, mistakes = mistakes, systems = systems)
                 val json = Gson().toJson(payload)
                 val content = ByteArrayContent.fromString(BACKUP_MIME, json)
 

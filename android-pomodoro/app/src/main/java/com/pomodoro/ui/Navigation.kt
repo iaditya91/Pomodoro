@@ -14,6 +14,7 @@ import androidx.compose.material.Icon
 import androidx.compose.material.MaterialTheme
 import androidx.compose.material.Scaffold
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AccountTree
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Home
@@ -45,12 +46,13 @@ sealed class Tab(val route: String, val label: String, val icon: ImageVector) {
     object Home : Tab("home", "Home", Icons.Default.Home)
     object Todo : Tab("todo", "Todo", Icons.Default.CheckCircle)
     object Routines : Tab("routines", "Routines", Icons.Default.Repeat)
+    object Systems : Tab("systems", "Systems", Icons.Default.AccountTree)
     object Journal : Tab("journal", "Journal", Icons.Default.CalendarMonth)
     object Notes : Tab("notes", "Notes", Icons.Default.Notes)
     object Settings : Tab("settings", "Settings", Icons.Default.Settings)
 }
 
-private val tabs = listOf(Tab.Home, Tab.Todo, Tab.Routines, Tab.Journal, Tab.Notes, Tab.Settings)
+private val tabs = listOf(Tab.Home, Tab.Todo, Tab.Routines, Tab.Systems, Tab.Journal, Tab.Notes, Tab.Settings)
 
 @Composable
 fun PomodoroNavHost(modifier: Modifier = Modifier) {
@@ -177,6 +179,9 @@ fun PomodoroNavHost(modifier: Modifier = Modifier) {
                         }
                     }
                 )
+            }
+            composable(Tab.Systems.route) {
+                SystemsScreen(viewModel = viewModel)
             }
             composable(Tab.Journal.route) {
                 JournalScreen(viewModel = viewModel)

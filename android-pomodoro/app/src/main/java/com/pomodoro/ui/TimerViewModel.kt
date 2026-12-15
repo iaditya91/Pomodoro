@@ -345,6 +345,7 @@ private const val KEY_TODO_DAY = "todo_last_day"
 
 private const val KEY_DAILY_GOALS = "daily_goals"
 private const val KEY_MISTAKES = "mistakes"
+private const val KEY_SYSTEMS = "systems"
 
 class TimerViewModel(application: Application) : AndroidViewModel(application) {
     private val _uiState = MutableLiveData(TimerUiState())
@@ -380,6 +381,9 @@ class TimerViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _routines = MutableLiveData<List<Routine>>(emptyList())
     val routines: LiveData<List<Routine>> = _routines
+
+    private val _systems = MutableLiveData<List<PomoSystem>>(emptyList())
+    val systems: LiveData<List<PomoSystem>> = _systems
 
     private val _navigateHomeEvent = MutableLiveData<Long>()
     val navigateHomeEvent: LiveData<Long> = _navigateHomeEvent
@@ -424,6 +428,7 @@ class TimerViewModel(application: Application) : AndroidViewModel(application) {
             TaskReminderScheduler.syncAll(application, it)
         }
         _routines.observeForever { persistRoutines(it) }
+        _systems.observeForever { prefs.edit().putString(KEY_SYSTEMS, gson.toJson(it)).apply() }
         // After the observers are attached, so a recovered entry gets persisted too.
         flushPendingFocusSession()
         watchForMidnight()
@@ -486,6 +491,43 @@ class TimerViewModel(application: Application) : AndroidViewModel(application) {
                 _routines.value = gson.fromJson(json, type)
             } catch (_: Exception) {}
         }
+        prefs.getString(KEY_SYSTEMS, null)?.let { json ->
+            try {
+                val type = object : TypeToken<List<PomoSystem>>() {}.type
+                _systems.value = gson.fromJson(json, type)
+            } catch (_: Exception) {}
+        }
+    }
+
+    // --- Systems (IPOF) ---
+
+    fun saveSystem(system: PomoSystem) {
+        val existing = _systems.value ?: emptyList()
+        _systems.value =
+            if (existing.any { it.id == system.id }) existing.map { if (it.id == system.id) system else it }
+            else existing + system
+    }
+
+    fun deleteSystem(id: Long) {
+        _systems.value = (_systems.value ?: emptyList()).filter { it.id != id }
+    }
+
+    fun logSystemOutput(id: Long) = editSystem(id) {
+        it.copy(outputLog = it.outputLog + System.currentTimeMillis())
+    }
+
+    /** Removes the latest output, but only if it was logged this week. */
+    fun undoSystemOutput(id: Long) = editSystem(id) {
+        if (it.outputsInWeek(System.currentTimeMillis()) > 0) it.copy(outputLog = it.outputLog.dropLast(1))
+        else it
+    }
+
+    fun addSystemReview(id: Long, note: String) = editSystem(id) {
+        it.copy(reviews = it.reviews + SystemReview(System.currentTimeMillis(), note))
+    }
+
+    private fun editSystem(id: Long, change: (PomoSystem) -> PomoSystem) {
+        _systems.value = (_systems.value ?: emptyList()).map { if (it.id == id) change(it) else it }
     }
 
     private fun persistNotes(notes: List<SavedReviewNote>) {
@@ -964,7 +1006,8 @@ class TimerViewModel(application: Application) : AndroidViewModel(application) {
             val result = DriveBackupHelper.backup(
                 ctx, notes, todos, journal, settings,
                 dailyGoals = _dailyGoals.value ?: emptyList(),
-                mistakes = _mistakes.value ?: emptyList()
+                mistakes = _mistakes.value ?: emptyList(),
+                systems = _systems.value ?: emptyList()
             )
             if (result.isSuccess) {
                 _backupStatus.postValue(BackupStatus.SUCCESS)
@@ -990,6 +1033,7 @@ class TimerViewModel(application: Application) : AndroidViewModel(application) {
                 // Older backups predate these fields; Gson leaves them null then.
                 payload.dailyGoals?.let { _dailyGoals.postValue(it) }
                 payload.mistakes?.let { _mistakes.postValue(it) }
+                payload.systems?.let { _systems.postValue(it) }
                 // Restore settings if present
                 payload.settings?.let { s ->
                     SettingsPrefs.savePrefs(ctx, s.focusMinutes, s.reviewMinutes, s.breakMinutes)

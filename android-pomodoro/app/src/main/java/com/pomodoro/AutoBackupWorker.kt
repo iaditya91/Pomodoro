@@ -10,6 +10,7 @@ import com.pomodoro.ui.CheckItemMode
 import com.pomodoro.ui.DailyGoal
 import com.pomodoro.ui.JournalEntry
 import com.pomodoro.ui.Mistake
+import com.pomodoro.ui.PomoSystem
 import com.pomodoro.ui.SettingsPrefs
 import com.pomodoro.ui.SavedReviewNote
 import com.pomodoro.ui.TodoTask
@@ -79,7 +80,13 @@ class AutoBackupWorker(
             } ?: emptyList()
         } catch (_: Exception) { emptyList() }
 
-        val result = DriveBackupHelper.backup(ctx, notes, todos, journalEntries, settings, dailyGoals, mistakes)
+        val systems: List<PomoSystem> = try {
+            prefs.getString(KEY_SYSTEMS, null)?.let {
+                gson.fromJson<List<PomoSystem>>(it, object : TypeToken<List<PomoSystem>>() {}.type)
+            } ?: emptyList()
+        } catch (_: Exception) { emptyList() }
+
+        val result = DriveBackupHelper.backup(ctx, notes, todos, journalEntries, settings, dailyGoals, mistakes, systems)
         return if (result.isSuccess) Result.success() else Result.retry()
     }
 
@@ -91,6 +98,7 @@ class AutoBackupWorker(
         private const val KEY_JOURNAL_ENTRIES = "journal_entries"
         private const val KEY_DAILY_GOALS = "daily_goals"
         private const val KEY_MISTAKES = "mistakes"
+        private const val KEY_SYSTEMS = "systems"
         private const val KEY_AUTO_BACKUP = "auto_backup_enabled"
 
         fun isEnabled(ctx: Context): Boolean {
