@@ -97,11 +97,15 @@ class TimerForegroundService : Service() {
 
     private fun startTicking() {
         tickJob?.cancel()
+        val myDeadline = deadlineMillis
         tickJob = scope.launch {
             while (true) {
                 val remaining = remainingMillis()
                 if (remaining <= 0L) {
                     NotificationHelper.notifyTimerComplete(this@TimerForegroundService, currentMode)
+                    // The app may already have auto-advanced and started the next
+                    // timer; if so, leave the service running for it.
+                    if (deadlineMillis != myDeadline) break
                     isServiceRunning = false
                     stopForeground(STOP_FOREGROUND_REMOVE)
                     stopSelf()

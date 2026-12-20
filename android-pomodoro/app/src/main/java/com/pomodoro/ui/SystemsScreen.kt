@@ -219,8 +219,8 @@ private fun SystemForm(
     onSave: (PomoSystem) -> Unit,
     onCancel: () -> Unit
 ) {
-    // Always show at least the minimum number of step fields.
-    val steps = draft.steps + List((MIN_SYSTEM_STEPS - draft.steps.size).coerceAtLeast(0)) { "" }
+    // Show a few step fields by default; only MIN_SYSTEM_STEPS need to be filled.
+    val steps = draft.steps + List((DEFAULT_SYSTEM_STEP_FIELDS - draft.steps.size).coerceAtLeast(0)) { "" }
     val filledSteps = steps.map { it.trim() }.filter { it.isNotEmpty() }
 
     val missing = when {
@@ -228,7 +228,7 @@ private fun SystemForm(
         draft.output.isBlank() -> "Describe the output"
         draft.weeklyTarget <= 0 -> "Set a weekly target"
         draft.cue.isBlank() -> "Describe the trigger cue"
-        filledSteps.size < MIN_SYSTEM_STEPS -> "Write at least $MIN_SYSTEM_STEPS steps"
+        filledSteps.size < MIN_SYSTEM_STEPS -> "Write at least $MIN_SYSTEM_STEPS step"
         else -> null
     }
 

@@ -682,7 +682,9 @@ class TimerViewModel(application: Application) : AndroidViewModel(application) {
                     if (latest.mode == TimerMode.FOCUS) logFocusToJournal()
                     _uiState.postValue(latest.copy(remainingMillis = 0L, isRunning = false))
                     tickJob?.cancel()
-                    // Service handles its own completion notification
+                    // Service handles its own completion notification. Move straight
+                    // on to the next timer (focus -> review -> break -> focus).
+                    advanceToNext(getApplication())
                     break
                 } else {
                     _uiState.postValue(latest.copy(remainingMillis = remaining))
@@ -716,6 +718,7 @@ class TimerViewModel(application: Application) : AndroidViewModel(application) {
                 cancelTickJob()
                 if (cur.mode == TimerMode.FOCUS) logFocusToJournal()
                 _uiState.postValue(cur.copy(remainingMillis = 0L, isRunning = false))
+                advanceToNext(getApplication())
             }
             return
         }
@@ -725,6 +728,7 @@ class TimerViewModel(application: Application) : AndroidViewModel(application) {
         if (remaining <= 0L) {
             if (cur.mode == TimerMode.FOCUS) logFocusToJournal()
             _uiState.postValue(cur.copy(remainingMillis = 0L, isRunning = false))
+            advanceToNext(getApplication())
         } else {
             deadlineMillis = TimerForegroundService.deadlineMillis
             _uiState.postValue(cur.copy(remainingMillis = remaining, isRunning = true))
@@ -941,6 +945,23 @@ class TimerViewModel(application: Application) : AndroidViewModel(application) {
         val copies = goals.filter { existing.add(it.text.lowercase()) }
             .mapIndexed { i, g -> DailyGoal(id = System.nanoTime() + i, text = g.text, day = toDay) }
         if (copies.isNotEmpty()) _dailyGoals.value = current + copies
+    }
+
+    fun updateDailyGoal(id: Long, text: String) {
+        val t = text.trim()
+        if (t.isEmpty()) return
+        _dailyGoals.value = (_dailyGoals.value ?: emptyList()).map {
+            if (it.id == id) it.copy(text = t) else it
+        }
+    }
+
+    /** Moves a goal to [toDay]; if that day already has the same text, the goal is just removed. */
+    fun moveDailyGoal(id: Long, toDay: String) {
+        val current = _dailyGoals.value ?: emptyList()
+        val goal = current.firstOrNull { it.id == id } ?: return
+        val duplicate = current.any { it.id != id && it.day == toDay && it.text.equals(goal.text, ignoreCase = true) }
+        _dailyGoals.value = if (duplicate) current.filter { it.id != id }
+        else current.map { if (it.id == id) it.copy(day = toDay, isDone = false) else it }
     }
 
     fun toggleDailyGoal(id: Long) {

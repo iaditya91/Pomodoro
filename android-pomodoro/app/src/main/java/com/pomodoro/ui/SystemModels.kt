@@ -52,7 +52,9 @@ data class PomoSystem(
     val createdAt: Long = System.currentTimeMillis()
 )
 
-const val MIN_SYSTEM_STEPS = 3
+const val MIN_SYSTEM_STEPS = 1
+/** Step fields shown initially in the editor; only MIN_SYSTEM_STEPS must be filled to save. */
+const val DEFAULT_SYSTEM_STEP_FIELDS = 3
 const val MAX_SYSTEM_STEPS = 5
 
 /** Midnight at the start of the locale's week containing [now], shifted by [weekOffset] weeks. */

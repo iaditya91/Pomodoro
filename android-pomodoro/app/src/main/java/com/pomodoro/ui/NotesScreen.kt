@@ -3,7 +3,9 @@ package com.pomodoro.ui
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.IntrinsicSize
@@ -24,6 +26,7 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.AlertDialog
 import androidx.compose.material.Card
 import androidx.compose.material.CircularProgressIndicator
 import androidx.compose.material.Divider
@@ -44,6 +47,7 @@ import androidx.compose.material.icons.filled.ChevronLeft
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
@@ -113,7 +117,8 @@ fun NotesScreen(viewModel: TimerViewModel) {
             DailyGoalsSection(
                 goals = goals,
                 onAdd = viewModel::addDailyGoal,
-                onCopy = viewModel::copyDailyGoals,
+                onEdit = viewModel::updateDailyGoal,
+                onMove = viewModel::moveDailyGoal,
                 onToggle = viewModel::toggleDailyGoal,
                 onDelete = viewModel::deleteDailyGoal
             )
@@ -224,7 +229,8 @@ private fun shiftDayKey(key: String, days: Int): String =
 private fun DailyGoalsSection(
     goals: List<DailyGoal>,
     onAdd: (day: String, text: String) -> Unit,
-    onCopy: (goals: List<DailyGoal>, toDay: String) -> Unit,
+    onEdit: (id: Long, text: String) -> Unit,
+    onMove: (id: Long, toDay: String) -> Unit,
     onToggle: (Long) -> Unit,
     onDelete: (Long) -> Unit
 ) {
@@ -371,14 +377,13 @@ private fun DailyGoalsSection(
             }
 
             val nextDay = shiftDayKey(selectedDay, 1)
-            val nextTexts = byDay[nextDay].orEmpty().map { it.text.lowercase() }.toSet()
 
             dayGoals.forEach { goal ->
                 GoalRow(
                     goal = goal,
-                    copiedToNextDay = goal.text.lowercase() in nextTexts,
                     onToggle = { onToggle(goal.id) },
-                    onCopyToNextDay = { onCopy(listOf(goal), nextDay) },
+                    onEdit = { onEdit(goal.id, it) },
+                    onMoveToNextDay = { onMove(goal.id, nextDay) },
                     onDelete = { onDelete(goal.id) }
                 )
                 Spacer(modifier = Modifier.height(6.dp))
@@ -393,15 +398,41 @@ private fun DailyGoalsSection(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun GoalRow(
     goal: DailyGoal,
-    copiedToNextDay: Boolean,
     onToggle: () -> Unit,
-    onCopyToNextDay: () -> Unit,
+    onEdit: (String) -> Unit,
+    onMoveToNextDay: () -> Unit,
     onDelete: () -> Unit
 ) {
     val primary = MaterialTheme.colors.primary
+    var showActions by remember { mutableStateOf(false) }
+    var editing by remember { mutableStateOf(false) }
+    var draft by remember { mutableStateOf(goal.text) }
+
+    if (editing) {
+        AlertDialog(
+            onDismissRequest = { editing = false },
+            title = { Text("Edit goal") },
+            text = {
+                OutlinedTextField(
+                    value = draft,
+                    onValueChange = { draft = it },
+                    modifier = Modifier.fillMaxWidth()
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    onEdit(draft)
+                    editing = false
+                }) { Text("Save") }
+            },
+            dismissButton = { TextButton(onClick = { editing = false }) { Text("Cancel") } }
+        )
+    }
+
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
@@ -411,8 +442,11 @@ private fun GoalRow(
                 if (goal.isDone) primary.copy(alpha = 0.08f)
                 else MaterialTheme.colors.onSurface.copy(alpha = 0.04f)
             )
-            .clickable(onClick = onToggle)
-            .padding(start = 10.dp, top = 6.dp, bottom = 6.dp)
+            .combinedClickable(
+                onClick = { if (showActions) showActions = false else onToggle() },
+                onLongClick = { showActions = !showActions }
+            )
+            .padding(start = 10.dp, top = 6.dp, bottom = 6.dp, end = if (showActions) 0.dp else 10.dp)
     ) {
         Icon(
             imageVector = if (goal.isDone) Icons.Default.CheckCircle else Icons.Default.RadioButtonUnchecked,
@@ -428,26 +462,26 @@ private fun GoalRow(
             textDecoration = if (goal.isDone) TextDecoration.LineThrough else null,
             modifier = Modifier.weight(1f)
         )
-        IconButton(
-            onClick = onCopyToNextDay,
-            enabled = !copiedToNextDay,
-            modifier = Modifier.size(36.dp)
-        ) {
-            Icon(
-                imageVector = if (copiedToNextDay) Icons.Default.Check else Icons.Default.Redo,
-                contentDescription = if (copiedToNextDay) "Already on next day" else "Copy to next day",
-                tint = if (copiedToNextDay) primary.copy(alpha = 0.5f)
-                else MaterialTheme.colors.onSurface.copy(alpha = 0.4f),
-                modifier = Modifier.size(18.dp)
-            )
-        }
-        IconButton(onClick = onDelete, modifier = Modifier.size(36.dp)) {
-            Icon(
-                imageVector = Icons.Default.Close,
-                contentDescription = "Delete goal",
-                tint = MaterialTheme.colors.onSurface.copy(alpha = 0.3f),
-                modifier = Modifier.size(16.dp)
-            )
+        if (showActions) {
+            val muted = MaterialTheme.colors.onSurface.copy(alpha = 0.6f)
+            IconButton(
+                onClick = { draft = goal.text; editing = true; showActions = false },
+                modifier = Modifier.size(36.dp)
+            ) {
+                Icon(Icons.Default.Edit, contentDescription = "Edit goal", tint = muted, modifier = Modifier.size(18.dp))
+            }
+            IconButton(
+                onClick = { showActions = false; onMoveToNextDay() },
+                modifier = Modifier.size(36.dp)
+            ) {
+                Icon(Icons.Default.Redo, contentDescription = "Move to next day", tint = muted, modifier = Modifier.size(18.dp))
+            }
+            IconButton(
+                onClick = { showActions = false; onDelete() },
+                modifier = Modifier.size(36.dp)
+            ) {
+                Icon(Icons.Default.Delete, contentDescription = "Delete goal", tint = Color(0xFFE57373), modifier = Modifier.size(18.dp))
+            }
         }
     }
 }
