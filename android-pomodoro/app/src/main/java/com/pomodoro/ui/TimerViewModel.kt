@@ -1671,15 +1671,16 @@ class TimerViewModel(application: Application) : AndroidViewModel(application) {
 
     fun advanceFromNotification(ctx: Context, completedMode: TimerMode?) {
         val cur = _uiState.value
-        // Only advance if the timer is still sitting at the completed state this
-        // notification was posted for. If the user has since started a new session
-        // (or the timer has already moved on), the notification is stale — just
-        // open the app without touching the running timer.
-        if (cur != null && completedMode != null &&
-            (cur.mode != completedMode || cur.remainingMillis > 0L)
-        ) {
+        // A timer that is actively running means the user (or auto-advance) has
+        // already moved on: the notification is stale, so just open the app.
+        // A fresh process starts idle in FOCUS and knows nothing about the timer
+        // that finished, so trust the notification and continue from its mode.
+        if (cur != null && cur.isRunning && cur.remainingMillis > 0L) {
             _navigateHomeEvent.postValue(System.currentTimeMillis())
             return
+        }
+        if (cur != null && completedMode != null && cur.mode != completedMode) {
+            _uiState.value = cur.copy(mode = completedMode, remainingMillis = 0L, isRunning = false)
         }
         advanceToNext(ctx)
         _navigateHomeEvent.postValue(System.currentTimeMillis())
