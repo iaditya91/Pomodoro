@@ -15,14 +15,19 @@ object ThemePreference {
 
     val currentTheme: MutableState<ThemeMode> = mutableStateOf(ThemeMode.SYSTEM)
 
-    fun load(ctx: Context) {
+    /** The saved choice. Background work must use this, as [currentTheme] is only loaded by the UI. */
+    fun stored(ctx: Context): ThemeMode {
         val prefs = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-        val stored = prefs.getString(KEY_THEME, ThemeMode.SYSTEM.name) ?: ThemeMode.SYSTEM.name
-        currentTheme.value = try {
-            ThemeMode.valueOf(stored)
+        val name = prefs.getString(KEY_THEME, ThemeMode.SYSTEM.name) ?: ThemeMode.SYSTEM.name
+        return try {
+            ThemeMode.valueOf(name)
         } catch (_: IllegalArgumentException) {
             ThemeMode.SYSTEM
         }
+    }
+
+    fun load(ctx: Context) {
+        currentTheme.value = stored(ctx)
     }
 
     fun save(ctx: Context, mode: ThemeMode) {

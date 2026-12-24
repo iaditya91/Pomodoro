@@ -21,11 +21,13 @@ import com.pomodoro.ui.JournalEntry
 import com.pomodoro.ui.Mistake
 import com.pomodoro.ui.PomoSystem
 import com.pomodoro.ui.ReviewItem
+import com.pomodoro.ui.Routine
 import com.pomodoro.ui.SavedReviewNote
 import com.pomodoro.ui.TodoTask
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
+import java.io.File
 
 data class BackupSettings(
     val focusMinutes: Int = 25,
@@ -34,11 +36,15 @@ data class BackupSettings(
     val breakBeforeReview: Boolean = false,
     val theme: String = "SYSTEM",
     val checklistMode: String = "CHECK",
+    // Null in backups made before this was saved, which leaves the phone's choice alone.
+    val timeboxOnTodo: Boolean? = null,
     val focusChecklist: List<BackupChecklistItem> = emptyList()
 )
 
 data class BackupChecklistItem(
-    val text: String = ""
+    val text: String = "",
+    // Older backups only held active items and have no flag, so it defaults to true.
+    val isActive: Boolean = true
 )
 
 data class BackupPayload(
@@ -48,13 +54,48 @@ data class BackupPayload(
     val settings: BackupSettings? = null,
     val dailyGoals: List<DailyGoal>? = null,
     val mistakes: List<Mistake>? = null,
-    val systems: List<PomoSystem>? = null
+    val systems: List<PomoSystem>? = null,
+    val routines: List<Routine>? = null
 )
 
 object DriveBackupHelper {
 
     private const val BACKUP_FILENAME = "pomodoro_notes_backup.json"
     private const val BACKUP_MIME = "application/json"
+
+    /**
+     * Linked means this phone's data may replace the copy on Drive. A new install is not linked until it
+     * restores or the user confirms a backup, so empty data cannot overwrite a good backup.
+     * The markers live in noBackupFilesDir so Android's own backup does not carry them to another phone.
+     */
+    fun isLinked(ctx: Context): Boolean = File(ctx.noBackupFilesDir, "drive_linked").exists()
+
+    fun setLinked(ctx: Context, linked: Boolean) {
+        val marker = File(ctx.noBackupFilesDir, "drive_linked")
+        if (linked) marker.createNewFile() else marker.delete()
+    }
+
+    /** Runs once: a phone that was already backing up before this rule existed stays linked. */
+    fun adoptExistingInstall(ctx: Context) {
+        val checked = File(ctx.noBackupFilesDir, "drive_link_checked")
+        if (checked.exists()) return
+        val info = ctx.packageManager.getPackageInfo(ctx.packageName, 0)
+        if (info.firstInstallTime != info.lastUpdateTime && isSignedIn(ctx)) setLinked(ctx, true)
+        checked.createNewFile()
+    }
+
+    suspend fun hasBackup(ctx: Context): Result<Boolean> {
+        return withContext(Dispatchers.IO) {
+            try {
+                val drive = getDriveService(ctx) ?: return@withContext Result.failure(
+                    Exception("Not signed in")
+                )
+                Result.success(findBackupFileId(drive) != null)
+            } catch (e: Exception) {
+                Result.failure(e)
+            }
+        }
+    }
 
     fun getSignInClient(ctx: Context): GoogleSignInClient {
         val gso = GoogleSignInOptions.Builder(GoogleSignInOptions.DEFAULT_SIGN_IN)
@@ -78,6 +119,8 @@ object DriveBackupHelper {
     }
 
     suspend fun signOut(ctx: Context) {
+        // The next account may hold a different backup.
+        setLinked(ctx, false)
         withContext(Dispatchers.IO) {
             try {
                 getSignInClient(ctx).signOut()
@@ -101,13 +144,13 @@ object DriveBackupHelper {
             .build()
     }
 
-    suspend fun backup(ctx: Context, notes: List<SavedReviewNote>, todoTasks: List<TodoTask> = emptyList(), journalEntries: List<JournalEntry> = emptyList(), settings: BackupSettings? = null, dailyGoals: List<DailyGoal> = emptyList(), mistakes: List<Mistake> = emptyList(), systems: List<PomoSystem> = emptyList()): Result<Unit> {
+    suspend fun backup(ctx: Context, notes: List<SavedReviewNote>, todoTasks: List<TodoTask> = emptyList(), journalEntries: List<JournalEntry> = emptyList(), settings: BackupSettings? = null, dailyGoals: List<DailyGoal> = emptyList(), mistakes: List<Mistake> = emptyList(), systems: List<PomoSystem> = emptyList(), routines: List<Routine> = emptyList()): Result<Unit> {
         return withContext(Dispatchers.IO) {
             try {
                 val drive = getDriveService(ctx) ?: return@withContext Result.failure(
                     Exception("Not signed in")
                 )
-                val payload = BackupPayload(notes = notes, todoTasks = todoTasks, journalEntries = journalEntries, settings = settings, dailyGoals = dailyGoals, mistakes = mistakes, systems = systems)
+                val payload = BackupPayload(notes = notes, todoTasks = todoTasks, journalEntries = journalEntries, settings = settings, dailyGoals = dailyGoals, mistakes = mistakes, systems = systems, routines = routines)
                 val json = Gson().toJson(payload)
                 val content = ByteArrayContent.fromString(BACKUP_MIME, json)
 
@@ -125,6 +168,7 @@ object DriveBackupHelper {
                     }
                     drive.files().create(metadata, content).execute()
                 }
+                setLinked(ctx, true)
                 Result.success(Unit)
             } catch (e: Exception) {
                 Result.failure(e)

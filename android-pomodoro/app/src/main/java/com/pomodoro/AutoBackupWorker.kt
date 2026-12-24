@@ -11,6 +11,7 @@ import com.pomodoro.ui.DailyGoal
 import com.pomodoro.ui.JournalEntry
 import com.pomodoro.ui.Mistake
 import com.pomodoro.ui.PomoSystem
+import com.pomodoro.ui.Routine
 import com.pomodoro.ui.SettingsPrefs
 import com.pomodoro.ui.SavedReviewNote
 import com.pomodoro.ui.TodoTask
@@ -25,7 +26,13 @@ class AutoBackupWorker(
 ) : CoroutineWorker(ctx, params) {
 
     override suspend fun doWork(): Result {
+        DriveBackupHelper.adoptExistingInstall(ctx)
         if (!DriveBackupHelper.isSignedIn(ctx)) return Result.failure()
+        if (!DriveBackupHelper.isLinked(ctx)) {
+            val exists = DriveBackupHelper.hasBackup(ctx).getOrElse { return Result.retry() }
+            // Skip tonight rather than overwrite a backup this phone has never restored.
+            if (exists) return Result.success()
+        }
 
         val prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val notesJson = prefs.getString(KEY_SAVED_NOTES, null)
@@ -55,9 +62,9 @@ class AutoBackupWorker(
         } else emptyList()
 
         val (f, r, b) = SettingsPrefs.loadPrefs(ctx)
-        val checklistItems = SettingsPrefs.loadFocusChecklistItems(ctx)
+        val checklistItems = SettingsPrefs.loadFocusChecklistStorage(ctx)
         val checklistMode = SettingsPrefs.loadChecklistMode(ctx)
-        val theme = com.pomodoro.ui.theme.ThemePreference.currentTheme.value.name
+        val theme = com.pomodoro.ui.theme.ThemePreference.stored(ctx).name
 
         val settings = BackupSettings(
             focusMinutes = f,
@@ -66,7 +73,8 @@ class AutoBackupWorker(
             breakBeforeReview = SettingsPrefs.loadBreakBeforeReview(ctx),
             theme = theme,
             checklistMode = checklistMode.name,
-            focusChecklist = checklistItems.map { BackupChecklistItem(text = it) }
+            timeboxOnTodo = SettingsPrefs.loadTimeboxOnTodo(ctx),
+            focusChecklist = checklistItems.map { BackupChecklistItem(text = it.text, isActive = it.isActive) }
         )
 
         val dailyGoals: List<DailyGoal> = try {
@@ -86,7 +94,13 @@ class AutoBackupWorker(
             } ?: emptyList()
         } catch (_: Exception) { emptyList() }
 
-        val result = DriveBackupHelper.backup(ctx, notes, todos, journalEntries, settings, dailyGoals, mistakes, systems)
+        val routines: List<Routine> = try {
+            prefs.getString(KEY_ROUTINES, null)?.let {
+                gson.fromJson<List<Routine>>(it, object : TypeToken<List<Routine>>() {}.type)
+            } ?: emptyList()
+        } catch (_: Exception) { emptyList() }
+
+        val result = DriveBackupHelper.backup(ctx, notes, todos, journalEntries, settings, dailyGoals, mistakes, systems, routines)
         return if (result.isSuccess) Result.success() else Result.retry()
     }
 
@@ -99,6 +113,7 @@ class AutoBackupWorker(
         private const val KEY_DAILY_GOALS = "daily_goals"
         private const val KEY_MISTAKES = "mistakes"
         private const val KEY_SYSTEMS = "systems"
+        private const val KEY_ROUTINES = "routines"
         private const val KEY_AUTO_BACKUP = "auto_backup_enabled"
 
         fun isEnabled(ctx: Context): Boolean {

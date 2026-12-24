@@ -1010,7 +1010,7 @@ class TimerViewModel(application: Application) : AndroidViewModel(application) {
         val journal = _journalEntries.value ?: emptyList()
         // Gather settings
         val (f, r, b) = SettingsPrefs.loadPrefs(ctx)
-        val checklistItems = SettingsPrefs.loadFocusChecklistItems(ctx)
+        val checklistItems = SettingsPrefs.loadFocusChecklistStorage(ctx)
         val checklistMode = SettingsPrefs.loadChecklistMode(ctx)
         val theme = com.pomodoro.ui.theme.ThemePreference.currentTheme.value.name
         val settings = BackupSettings(
@@ -1020,7 +1020,8 @@ class TimerViewModel(application: Application) : AndroidViewModel(application) {
             breakBeforeReview = SettingsPrefs.loadBreakBeforeReview(ctx),
             theme = theme,
             checklistMode = checklistMode.name,
-            focusChecklist = checklistItems.map { BackupChecklistItem(text = it) }
+            timeboxOnTodo = SettingsPrefs.loadTimeboxOnTodo(ctx),
+            focusChecklist = checklistItems.map { BackupChecklistItem(text = it.text, isActive = it.isActive) }
         )
         _backupStatus.postValue(BackupStatus.LOADING)
         viewModelScope.launch {
@@ -1028,11 +1029,12 @@ class TimerViewModel(application: Application) : AndroidViewModel(application) {
                 ctx, notes, todos, journal, settings,
                 dailyGoals = _dailyGoals.value ?: emptyList(),
                 mistakes = _mistakes.value ?: emptyList(),
-                systems = _systems.value ?: emptyList()
+                systems = _systems.value ?: emptyList(),
+                routines = _routines.value ?: emptyList()
             )
             if (result.isSuccess) {
                 _backupStatus.postValue(BackupStatus.SUCCESS)
-                _backupMessage.postValue("Backed up ${notes.size} note(s), ${todos.size} task(s), ${journal.size} journal entr(ies), settings")
+                _backupMessage.postValue("Backed up ${notes.size} note(s), ${todos.size} task(s), ${journal.size} journal entr(ies), ${_routines.value?.size ?: 0} routine(s), settings")
             } else {
                 _backupStatus.postValue(BackupStatus.ERROR)
                 _backupMessage.postValue(result.exceptionOrNull()?.message ?: "Backup failed")
@@ -1055,12 +1057,14 @@ class TimerViewModel(application: Application) : AndroidViewModel(application) {
                 payload.dailyGoals?.let { _dailyGoals.postValue(it) }
                 payload.mistakes?.let { _mistakes.postValue(it) }
                 payload.systems?.let { _systems.postValue(it) }
+                payload.routines?.let { _routines.postValue(it) }
                 // Restore settings if present
                 payload.settings?.let { s ->
                     SettingsPrefs.savePrefs(ctx, s.focusMinutes, s.reviewMinutes, s.breakMinutes)
                     SettingsPrefs.saveBreakBeforeReview(ctx, s.breakBeforeReview)
+                    s.timeboxOnTodo?.let { SettingsPrefs.saveTimeboxOnTodo(ctx, it) }
                     reloadDurations(ctx)
-                    SettingsPrefs.saveFocusChecklistItems(ctx, s.focusChecklist.map { it.text })
+                    SettingsPrefs.saveFocusChecklistStorage(ctx, s.focusChecklist.map { ChecklistStorageItem(it.text, it.isActive) })
                     try {
                         SettingsPrefs.saveChecklistMode(ctx, CheckItemMode.valueOf(s.checklistMode))
                     } catch (_: Exception) { }
@@ -1069,13 +1073,19 @@ class TimerViewModel(application: Application) : AndroidViewModel(application) {
                         com.pomodoro.ui.theme.ThemePreference.save(ctx, themeMode)
                     } catch (_: Exception) { }
                 }
+                DriveBackupHelper.setLinked(ctx, true)
                 _backupStatus.postValue(BackupStatus.SUCCESS)
-                _backupMessage.postValue("Restored ${payload.notes.size} note(s), ${payload.todoTasks.size} task(s), settings")
+                _backupMessage.postValue("Restored ${payload.notes.size} note(s), ${payload.todoTasks.size} task(s), ${payload.routines?.size ?: 0} routine(s), settings")
             } else {
                 _backupStatus.postValue(BackupStatus.ERROR)
                 _backupMessage.postValue(result.exceptionOrNull()?.message ?: "Restore failed")
             }
         }
+    }
+
+    fun reportBackupError(message: String) {
+        _backupStatus.postValue(BackupStatus.ERROR)
+        _backupMessage.postValue(message)
     }
 
     fun clearBackupStatus() {

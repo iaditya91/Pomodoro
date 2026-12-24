@@ -21,6 +21,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.AlertDialog
 import androidx.compose.material.Button
 import androidx.compose.material.ButtonDefaults
 import androidx.compose.material.Card
@@ -152,14 +153,9 @@ object SettingsPrefs {
             .apply()
     }
 
-    /** Returns only active item texts – used by timer and backup */
+    /** Returns only active item texts – used by the timer */
     fun loadFocusChecklistItems(ctx: Context): List<String> {
         return loadFocusChecklistStorage(ctx).filter { it.isActive }.map { it.text }
-    }
-
-    /** Overwrites storage from plain strings (all active) – used by restore */
-    fun saveFocusChecklistItems(ctx: Context, items: List<String>) {
-        saveFocusChecklistStorage(ctx, items.map { ChecklistStorageItem(it, true) })
     }
 
     fun loadChecklistMode(ctx: Context): CheckItemMode {
@@ -658,6 +654,47 @@ private fun BackupSection(ctx: Context, viewModel: TimerViewModel) {
     var accountEmail by remember { mutableStateOf(DriveBackupHelper.getAccountEmail(ctx)) }
     var autoBackupEnabled by remember { mutableStateOf(AutoBackupWorker.isEnabled(ctx)) }
 
+    // Nightly backup stays paused while Drive holds a backup this phone has not restored or replaced.
+    var paused by remember { mutableStateOf(false) }
+    var confirmReplace by remember { mutableStateOf(false) }
+
+    LaunchedEffect(isSignedIn, backupStatus) {
+        paused = isSignedIn && !DriveBackupHelper.isLinked(ctx) &&
+            DriveBackupHelper.hasBackup(ctx).getOrDefault(true)
+    }
+
+    fun requestBackup() {
+        if (DriveBackupHelper.isLinked(ctx)) {
+            viewModel.backupToDrive(ctx)
+            return
+        }
+        scope.launch {
+            DriveBackupHelper.hasBackup(ctx).fold(
+                onSuccess = { exists ->
+                    if (exists) confirmReplace = true else viewModel.backupToDrive(ctx)
+                },
+                onFailure = { viewModel.reportBackupError(it.message ?: "Could not reach Google Drive") }
+            )
+        }
+    }
+
+    if (confirmReplace) {
+        AlertDialog(
+            onDismissRequest = { confirmReplace = false },
+            title = { Text("Replace Drive backup?") },
+            text = { Text("Drive already has a backup that this phone has not restored. Backing up will overwrite it with what is on this phone.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmReplace = false
+                    viewModel.backupToDrive(ctx)
+                }) { Text("Replace") }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmReplace = false }) { Text("Cancel") }
+            }
+        )
+    }
+
     // Pending action after sign-in
     var pendingAction by remember { mutableStateOf<String?>(null) }
 
@@ -671,7 +708,7 @@ private fun BackupSection(ctx: Context, viewModel: TimerViewModel) {
                 isSignedIn = true
                 accountEmail = DriveBackupHelper.getAccountEmail(ctx)
                 when (pendingAction) {
-                    "backup" -> viewModel.backupToDrive(ctx)
+                    "backup" -> requestBackup()
                     "restore" -> viewModel.restoreFromDrive(ctx)
                     "enable_auto_backup" -> {
                         autoBackupEnabled = true
@@ -744,7 +781,7 @@ private fun BackupSection(ctx: Context, viewModel: TimerViewModel) {
             ) {
                 Button(
                     onClick = {
-                        if (isSignedIn) viewModel.backupToDrive(ctx)
+                        if (isSignedIn) requestBackup()
                         else signInThen("backup")
                     },
                     enabled = backupStatus != TimerViewModel.BackupStatus.LOADING,
@@ -807,7 +844,8 @@ private fun BackupSection(ctx: Context, viewModel: TimerViewModel) {
                         color = MaterialTheme.colors.onSurface
                     )
                     Text(
-                        text = "Daily at 2:00 AM",
+                        text = if (paused) "Paused until you Restore or tap Backup, so your Drive copy is not overwritten"
+                        else "Daily at 2:00 AM",
                         style = MaterialTheme.typography.caption,
                         color = MaterialTheme.colors.onSurface.copy(alpha = 0.5f)
                     )
