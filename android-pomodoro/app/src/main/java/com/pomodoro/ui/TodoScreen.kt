@@ -1861,11 +1861,13 @@ private fun RemindMeSection(
                 style = MaterialTheme.typography.body2,
                 color = MaterialTheme.colors.onSurface
             )
-            Text(
-                text = if (withAlarm) "Rings until you dismiss it" else "Sends a notification",
-                style = MaterialTheme.typography.caption,
-                color = MaterialTheme.colors.onSurface.copy(alpha = 0.5f)
-            )
+            if (withAlarm) {
+                Text(
+                    text = "Rings until you dismiss it",
+                    style = MaterialTheme.typography.caption,
+                    color = MaterialTheme.colors.onSurface.copy(alpha = 0.5f)
+                )
+            }
         }
     }
 
