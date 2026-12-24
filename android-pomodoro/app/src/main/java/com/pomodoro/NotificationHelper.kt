@@ -1,5 +1,6 @@
 package com.pomodoro
 
+import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -7,6 +8,7 @@ import android.content.Context
 import android.content.Intent
 import android.media.AudioAttributes
 import android.media.RingtoneManager
+import android.net.Uri
 import android.os.Build
 import android.os.VibrationEffect
 import android.os.Vibrator
@@ -21,11 +23,14 @@ object NotificationHelper {
 
     private const val CHANNEL_ID = "pomodoro_timer"
     private const val REMINDER_CHANNEL_ID = "todo_task_reminders"
+    private const val ALARM_CHANNEL_ID = "todo_task_alarms"
     private const val NOTIFICATION_ID = 1001
 
     // Reminder notification ids live in their own range so a task can never
     // replace (or be replaced by) the timer notification.
     private const val REMINDER_ID_BASE = 100_000
+    // Separate from reminders, so one can't silently replace a ringing alarm.
+    private const val ALARM_ID_BASE = 200_000
 
     const val ACTION_ADVANCE_FROM_NOTIFICATION = "com.pomodoro.ACTION_ADVANCE_FROM_NOTIFICATION"
     const val EXTRA_COMPLETED_MODE = "completed_mode"
@@ -125,6 +130,83 @@ object NotificationHelper {
 
         vibrate(ctx)
     }
+
+    /**
+     * Rings for [title] until dismissed: an alarm-volume sound that loops, plus a
+     * full-screen [AlarmActivity] when the phone is locked or idle.
+     */
+    fun notifyTaskAlarm(ctx: Context, taskId: Long, title: String, description: String) {
+        val manager = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val channel = NotificationChannel(
+            ALARM_CHANNEL_ID,
+            "Task Alarms",
+            NotificationManager.IMPORTANCE_HIGH
+        ).apply {
+            this.description = "Alarms you set on todo tasks"
+            enableVibration(true)
+            vibrationPattern = longArrayOf(0, 800, 600)
+            setSound(
+                RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM),
+                AudioAttributes.Builder()
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                    .setUsage(AudioAttributes.USAGE_ALARM)
+                    .build()
+            )
+        }
+        manager.createNotificationChannel(channel)
+
+        val screenIntent = Intent(ctx, AlarmActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK
+            putExtra(EXTRA_TASK_ID, taskId)
+            putExtra(TaskReminderScheduler.EXTRA_TASK_TITLE, title)
+            putExtra(TaskReminderScheduler.EXTRA_TASK_DESCRIPTION, description)
+        }
+        val screen = PendingIntent.getActivity(
+            ctx, taskId.hashCode(), screenIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val dismissIntent = Intent(ctx, TaskReminderReceiver::class.java).apply {
+            action = TaskReminderScheduler.ACTION_DISMISS_ALARM
+            data = Uri.parse("pomodoro://todo-alarm/$taskId")
+            putExtra(TaskReminderScheduler.EXTRA_TASK_ID, taskId)
+        }
+        val dismiss = PendingIntent.getBroadcast(
+            ctx, taskId.hashCode(), dismissIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val body = description.ifBlank { "It's time for this task." }
+        val notification = NotificationCompat.Builder(ctx, ALARM_CHANNEL_ID)
+            .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
+            .setContentTitle(title)
+            .setContentText(body)
+            .setSubText("Task alarm")
+            .setCategory(NotificationCompat.CATEGORY_ALARM)
+            .setPriority(NotificationCompat.PRIORITY_MAX)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setAutoCancel(false)
+            .setContentIntent(screen)
+            .setFullScreenIntent(screen, true)
+            .addAction(0, "Dismiss", dismiss)
+            .build()
+        // Loop the channel's sound until the notification is dealt with.
+        notification.flags = notification.flags or Notification.FLAG_INSISTENT
+
+        try {
+            NotificationManagerCompat.from(ctx).notify(alarmNotificationId(taskId), notification)
+        } catch (_: SecurityException) {
+            // Permission not granted — silent fallback
+        }
+    }
+
+    /** Stops the ringing alarm for [taskId]. */
+    fun dismissTaskAlarm(ctx: Context, taskId: Long) {
+        NotificationManagerCompat.from(ctx).cancel(alarmNotificationId(taskId))
+    }
+
+    private fun alarmNotificationId(taskId: Long): Int =
+        ALARM_ID_BASE + taskId.hashCode().mod(100_000)
 
     private fun reminderNotificationId(taskId: Long): Int =
         REMINDER_ID_BASE + taskId.hashCode().mod(100_000)

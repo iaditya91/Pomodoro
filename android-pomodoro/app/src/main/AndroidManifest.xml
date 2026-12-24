@@ -7,6 +7,7 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
+    <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
 
     <application
@@ -28,7 +29,14 @@
             android:foregroundServiceType="specialUse"
             android:exported="false" />
 
-        <!-- Reached only through our own explicit alarm PendingIntent. -->
+        <!-- The full-screen page for a ringing task alarm. -->
+        <activity
+            android:name="com.pomodoro.AlarmActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:launchMode="singleInstance" />
+
+        <!-- Reached only through our own explicit PendingIntents. -->
         <receiver
             android:name="com.pomodoro.TaskReminderReceiver"
             android:exported="false" />

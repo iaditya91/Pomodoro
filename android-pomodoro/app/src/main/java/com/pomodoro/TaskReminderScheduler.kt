@@ -25,9 +25,15 @@ import java.util.Calendar
 object TaskReminderScheduler {
 
     const val ACTION_TASK_REMINDER = "com.pomodoro.ACTION_TASK_REMINDER"
+    const val ACTION_DISMISS_ALARM = "com.pomodoro.ACTION_DISMISS_ALARM"
     const val EXTRA_TASK_ID = "task_id"
     const val EXTRA_TASK_TITLE = "task_title"
     const val EXTRA_TASK_DESCRIPTION = "task_description"
+    /** Set on the alarm for a task's "remind me later", as opposed to its scheduled time. */
+    const val EXTRA_IS_REMIND_LATER = "is_remind_later"
+
+    /** Marks a "remind me later" entry in the stored ids of scheduled alarms. */
+    private const val REMIND_LATER_PREFIX = "later:"
 
     private const val PREFS_NAME = "pomodoro_prefs"
     private const val KEY_TODOS = "todo_tasks"
@@ -59,14 +65,24 @@ object TaskReminderScheduler {
 
         prefs.getStringSet(KEY_SCHEDULED_IDS, emptySet())
             ?.toSet()
-            ?.forEach { id -> id.toLongOrNull()?.let { cancel(ctx, alarmManager, it) } }
+            ?.forEach { key ->
+                val later = key.startsWith(REMIND_LATER_PREFIX)
+                key.removePrefix(REMIND_LATER_PREFIX).toLongOrNull()
+                    ?.let { cancel(ctx, alarmManager, it, later) }
+            }
 
         val now = System.currentTimeMillis()
         val scheduled = mutableSetOf<String>()
         tasks.forEach { task ->
-            val at = reminderTimeFor(task, now) ?: return@forEach
-            if (schedule(ctx, alarmManager, task, at)) {
-                scheduled.add(task.id.toString())
+            reminderTimeFor(task, now)?.let { at ->
+                if (schedule(ctx, alarmManager, task, at, remindLater = false)) {
+                    scheduled.add(task.id.toString())
+                }
+            }
+            remindLaterTimeFor(task, now)?.let { at ->
+                if (schedule(ctx, alarmManager, task, at, remindLater = true)) {
+                    scheduled.add(REMIND_LATER_PREFIX + task.id)
+                }
             }
         }
 
@@ -128,6 +144,16 @@ object TaskReminderScheduler {
     }
 
     /**
+     * When [task]'s "remind me later" should fire, or null when there is none
+     * pending. It is a fixed instant, so it needs no leeway to avoid re-firing.
+     */
+    fun remindLaterTimeFor(task: TodoTask, now: Long): Long? {
+        if (task.section == TodoSection.ARCHIVED) return null
+        if (!task.isRepeatable && task.isDone) return null
+        return task.remindAt?.takeIf { it > now }
+    }
+
+    /**
      * Whether [task] counts as done on the day containing [dayMillis]. A repeating
      * task is only done for the occurrence it was ticked on; the app resets it the
      * next time it opens, but an alarm may fire before that.
@@ -151,19 +177,29 @@ object TaskReminderScheduler {
         ctx: Context,
         alarmManager: AlarmManager,
         task: TodoTask,
-        atMillis: Long
+        atMillis: Long,
+        remindLater: Boolean
     ): Boolean {
         val pendingIntent = reminderIntent(
             ctx,
             task.id,
+            remindLater,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         ) { intent ->
+            intent.putExtra(EXTRA_IS_REMIND_LATER, remindLater)
             intent.putExtra(EXTRA_TASK_TITLE, task.text)
             intent.putExtra(EXTRA_TASK_DESCRIPTION, task.description)
         } ?: return false
 
         return try {
-            if (canScheduleExact(ctx)) {
+            if (remindLater && task.remindWithAlarm && canScheduleExact(ctx)) {
+                // An alarm-clock alarm is never deferred, and shows in the status bar.
+                val open = PendingIntent.getActivity(
+                    ctx, 0, Intent(ctx, MainActivity::class.java),
+                    PendingIntent.FLAG_IMMUTABLE
+                )
+                alarmManager.setAlarmClock(AlarmManager.AlarmClockInfo(atMillis, open), pendingIntent)
+            } else if (canScheduleExact(ctx)) {
                 alarmManager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, atMillis, pendingIntent)
             } else {
                 // Without the exact-alarm permission the best we can do is a
@@ -181,10 +217,11 @@ object TaskReminderScheduler {
         }
     }
 
-    private fun cancel(ctx: Context, alarmManager: AlarmManager, taskId: Long) {
+    private fun cancel(ctx: Context, alarmManager: AlarmManager, taskId: Long, remindLater: Boolean) {
         val pendingIntent = reminderIntent(
             ctx,
             taskId,
+            remindLater,
             PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE
         ) ?: return
         alarmManager.cancel(pendingIntent)
@@ -192,19 +229,21 @@ object TaskReminderScheduler {
     }
 
     /**
-     * The PendingIntent identifying one task's reminder. The task id goes into the
+     * The PendingIntent identifying one of a task's reminders. The task id goes into the
      * intent's data (and the request code) so each task addresses its own alarm —
      * extras are ignored when the system matches PendingIntents.
      */
     private fun reminderIntent(
         ctx: Context,
         taskId: Long,
+        remindLater: Boolean,
         flags: Int,
         fill: (Intent) -> Unit = {}
     ): PendingIntent? {
         val intent = Intent(ctx, TaskReminderReceiver::class.java).apply {
             action = ACTION_TASK_REMINDER
-            data = Uri.parse("pomodoro://todo/$taskId")
+            val kind = if (remindLater) "todo-later" else "todo"
+            data = Uri.parse("pomodoro://$kind/$taskId")
             putExtra(EXTRA_TASK_ID, taskId)
             fill(this)
         }

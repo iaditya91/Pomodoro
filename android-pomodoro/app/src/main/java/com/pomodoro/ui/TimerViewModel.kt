@@ -177,7 +177,14 @@ data class TodoTask(
     /** Starts of days a repeating task was removed from, just for that day. */
     val skippedDays: List<Long>? = null,
     /** Starts of later days a repeating task was already ticked off for. */
-    val doneDays: List<Long>? = null
+    val doneDays: List<Long>? = null,
+    /**
+     * One-off "remind me later" moment, separate from the task's schedule. Once it
+     * has passed it is simply ignored.
+     */
+    val remindAt: Long? = null,
+    /** Ring [remindAt] as an alarm rather than posting an ordinary notification. */
+    val remindWithAlarm: Boolean = false
 ) {
     /** True when this repeating task comes back on [dayMillis]'s day and wasn't removed from it. */
     fun occursOn(dayMillis: Long): Boolean =
@@ -1455,7 +1462,7 @@ class TimerViewModel(application: Application) : AndroidViewModel(application) {
         })
     }
 
-    fun updateTodoTask(id: Long, name: String, description: String, subtasks: List<TodoSubtask>, scheduledDate: Long?, scheduledTime: Long?, isRepeatable: Boolean, priority: TaskPriority, addPlanning: Boolean = false, focusMinutes: Int? = null, endTime: Long? = null, isDone: Boolean? = null, repeatDays: List<Int>? = null) {
+    fun updateTodoTask(id: Long, name: String, description: String, subtasks: List<TodoSubtask>, scheduledDate: Long?, scheduledTime: Long?, isRepeatable: Boolean, priority: TaskPriority, addPlanning: Boolean = false, focusMinutes: Int? = null, endTime: Long? = null, isDone: Boolean? = null, repeatDays: List<Int>? = null, remindAt: Long? = null, remindWithAlarm: Boolean = false) {
         val existing = _todoTasks.value ?: return
         var doneChange: Pair<TodoTask, Boolean>? = null
         val today = Calendar.getInstance()
@@ -1501,6 +1508,8 @@ class TimerViewModel(application: Application) : AndroidViewModel(application) {
                     section = newSection,
                     isRepeatable = isRepeatable,
                     repeatDays = days,
+                    remindAt = remindAt,
+                    remindWithAlarm = remindWithAlarm,
                     priority = priority,
                     focusMinutes = focusMinutes?.takeIf { m -> m > 0 },
                     // An end time needs a start, and has to come after it.
@@ -1519,6 +1528,7 @@ class TimerViewModel(application: Application) : AndroidViewModel(application) {
                         id = base,
                         text = "Plan for ${updated.text}",
                         isDone = false,
+                        remindAt = null,
                         subtasks = updated.subtasks.mapIndexed { i, sub ->
                             sub.copy(id = base + 1 + i, isDone = false)
                         }
